@@ -144,6 +144,10 @@ final class ConnectionService: ObservableObject {
     begin(configuration)
   }
 
+  func recordAccessoryEvent(_ event: AccessoryDiscoveryEvent) {
+    append(event.message)
+  }
+
   func disconnect() {
     guard isActive else { return }
     registration = registration == .idle ? .idle : .interrupted

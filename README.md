@@ -1,6 +1,6 @@
-# EcoSync · ECO-001
+# EcoSync · ECO-001 y ECO-002
 
-Prueba de conectividad SmartDeviceLink (SDL) para un **Ford EcoSport Impulse 2018**, unidad original **SYNC 3 2.3.18095** con pantalla sin funciones táctiles y controles físicos. EcoSync muestra la etapa de conexión, el resultado de `RegisterAppInterface`, las capacidades anunciadas por el sistema y los últimos 100 eventos con fecha y hora.
+Prueba de conectividad SmartDeviceLink (SDL) para un **Ford EcoSport Impulse 2018**, unidad original **SYNC 3 2.3.18095** con pantalla sin funciones táctiles y controles físicos. EcoSync muestra la etapa de conexión, el resultado de `RegisterAppInterface`, las capacidades anunciadas por el sistema y los últimos 100 eventos con fecha y hora. La sección **Accesorios detectados** permite inspeccionar los dispositivos que iOS expone antes de iniciar SDL.
 
 La prueba en el vehículo requiere que la unidad original acepte `RegisterAppInterface` en modo **Ford SYNC físico**. La reproducción USB, los botones de audio y el emparejamiento Bluetooth son observaciones previas del usuario.
 
@@ -25,7 +25,8 @@ El script usa `~/Downloads/SmartDeviceLink-7.6.1.xcframework.zip` cuando está d
 | --- | --- |
 | `EcoSync.xcodeproj/` | Proyecto y esquema compartido EcoSync |
 | `EcoSync/EcoSyncApp.swift`, `EcoSync/DiagnosticsView.swift` | Aplicación y pantalla de diagnóstico SwiftUI |
-| `EcoSync/ConnectionService.swift` | Estados, temporizador por etapa y bitácora |
+| `EcoSync/ConnectionService.swift` | Estados, temporizador por etapa y bitácora compartida |
+| `EcoSync/AccessoryDiscoveryService.swift` | Lectura de ExternalAccessory, observación de cambios y coincidencia con las declaraciones de la app |
 | `EcoSync/SmartDeviceLinkSession.swift` | Adaptador de SDLManager, transporte, capacidades y menú |
 | `EcoSync/Info.plist` | Protocolos iAP publicados por SDL, modo de accesorio externo y descripción de acceso a red local |
 | `EcoSyncTests/` | Pruebas unitarias con un transporte controlado |
@@ -59,7 +60,30 @@ xcodebuild -project EcoSync.xcodeproj -scheme EcoSync \
 2. Selecciona el iPhone 17 físico como destino y pulsa **Run**. Activa **Modo de desarrollador** en **Configuración → Privacidad y seguridad** si iOS lo solicita y sigue el reinicio y la confirmación de iOS. Si iOS solicita confiar en el desarrollador, usa **Configuración → General → VPN y administración de dispositivos**. [Modo de desarrollador de Apple](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)
 3. Confirma que EcoSync abre. La firma de desarrollo permite instalar la app en el teléfono. La autorización de AppLink corresponde al acceso al vehículo.
 
+## Descubrimiento de accesorios (ECO-002)
+
+Al abrir EcoSync o volver a la app activa, **Accesorios detectados** consulta `EAAccessoryManager.shared().connectedAccessories`. También se actualiza con las notificaciones de conexión o desconexión de iOS y al pulsar **Actualizar accesorios**. Puedes usarlo con cualquier modo seleccionado y sin ingresar un ID de SDL. Cada fila muestra los datos que iOS entrega. Los campos vacíos se muestran como **No disponible**. La bitácora registra el motivo de cada búsqueda, los cambios de conexión y los conteos, sin registrar nombres, números de serie, identificadores de accesorios ni protocolos anunciados por dispositivos individuales. [Apple EAAccessoryManager](https://developer.apple.com/documentation/externalaccessory/eaaccessorymanager)
+
+ExternalAccessory solo muestra los accesorios que iOS hace visibles a EcoSync por esta API. Otros dispositivos USB o Bluetooth y sus funciones de audio pueden seguir disponibles por otras vías. iOS puede avisar de una conexión antes de terminar la autenticación y, en ese caso, entregar una lista vacía de protocolos temporalmente. Usa **Actualizar accesorios** después de que la conexión se estabilice. [Apple EAAccessoryDidConnect](https://developer.apple.com/documentation/foundation/nsnotification/name-swift.struct/eaaccessorydidconnect)
+
+| Resultado | Evidencia |
+| --- | --- |
+| **Protocolo declarado compatible encontrado** | Un protocolo anunciado coincide exactamente con una entrada de `UISupportedExternalAccessoryProtocols` del paquete de EcoSync. La unidad está visible en esta prueba. La coincidencia por sí sola no confirma una sesión iAP ni autorización de AppLink. |
+| **Accesorio visible sin protocolos coincidentes** | iOS expuso el accesorio. Su lista actual está vacía o sus protocolos difieren de los declarados por EcoSync. Revisa la lista y repite la búsqueda cuando la conexión se estabilice. |
+| **No se detectaron accesorios mediante ExternalAccessory** | iOS no expuso ningún accesorio en esa búsqueda. El resultado por sí solo no descarta AppLink en la unidad. |
+
+El descubrimiento solo hace lecturas. **Transporte conectado** se muestra si el SDK SDL logra abrir iAP al iniciar el modo físico. **Registrado** se muestra cuando la unidad acepta `RegisterAppInterface`. Una prueba completa documenta las tres etapas por separado. [Apple External Accessory](https://developer.apple.com/documentation/externalaccessory), [transportes SDL](https://smartdevicelink.com/en/guides/sdl-overview-guides/getting-started/establishing-a-transport/)
+
 ## Siguiente prueba con el Ford
+
+### Descubrimiento por USB y Bluetooth
+
+1. Estaciona el EcoSport, activa el freno de estacionamiento y enciende SYNC 3 en modo accesorio. Verifica la versión **2.3.18095**. En el iPhone 17 desbloqueado, abre EcoSync y pulsa **Actualizar accesorios** con el USB desconectado para obtener una lectura de referencia.
+2. Empareja y conecta el iPhone a SYNC por Bluetooth, con el USB todavía desconectado. Mantén EcoSync abierto. Registra el conteo, cualquier cambio automático y los protocolos visibles de SYNC, si aparece. Si el resultado no cambia, pulsa **Actualizar accesorios** y revisa la hora de la lectura. Esta etapa observa visibilidad con Bluetooth y el cable desconectado.
+3. Mantén el emparejamiento Bluetooth y conecta un cable de datos al puerto multimedia USB del Ford, como indica el manual para AppLink con iPhone. Observa si se actualizan automáticamente el conteo y la hora. Pulsa **Actualizar accesorios** y expande la fila del accesorio si aparece para revisar sus datos, protocolos anunciados y coincidencias.
+4. Desconecta el cable USB y observa si se registra la desconexión o si el accesorio sigue visible con Bluetooth activo. Repite la conexión USB una vez. Guarda las observaciones de ambas condiciones, incluso si la lista queda vacía, con la hora y la coincidencia obtenida. Omite nombres personalizados u otros datos personales al compartir capturas. [Manual Ford EcoSport 2018, SYNC 3 y AppLink](https://www.fordservicecontent.com/Ford_Content/Catalog/owner_information/2018-Ford-EcoSport-Owners-Manual-version-1_om_EN_US.pdf#page=377)
+
+### Sesión SDL autorizada
 
 1. Estaciona el EcoSport, acciona el freno de estacionamiento y enciende SYNC en modo accesorio. Verifica que siga en la versión **2.3.18095**. Empareja el iPhone con SYNC por Bluetooth y habilita **Aplicaciones móviles** si SYNC muestra ese ajuste. Si CarPlay se abre y oculta AppLink, cierra CarPlay para esta prueba.
 2. Con el iPhone desbloqueado, conecta un cable USB de datos al puerto multimedia del Ford. Abre EcoSync, selecciona **Ford SYNC físico**, ingresa el ID SDL autorizado para el ensayo y pulsa **Conectar**. Un ID ficticio sirve para desarrollo donde la política lo permite. Para este Ford, confirma con el fabricante si debe emitir un ID o habilitar una política de prueba antes de usarlo. [Manual Ford EcoSport 2018, SYNC 3 y AppLink](https://www.fordservicecontent.com/Ford_Content/Catalog/owner_information/2018-Ford-EcoSport-Owners-Manual-version-1_om_EN_US.pdf#page=377), [configuración de IDs SDL](https://smartdevicelink.com/en/guides/iOS/getting-started/sdk-configuration/)
@@ -71,7 +95,7 @@ xcodebuild -project EcoSync.xcodeproj -scheme EcoSync \
 
 | Resultado en EcoSync | Qué falta confirmar |
 | --- | --- |
-| **Esperando accesorio** hasta vencer el plazo | iOS debe exponer un protocolo compatible y el SDK debe abrir iAP. Revisa cable, puerto, AppLink y las condiciones de compatibilidad o autorización del fabricante. La lectura de protocolos refleja el momento de pulsar **Conectar**. |
+| **Esperando accesorio** hasta vencer el plazo | iOS debe exponer un protocolo compatible y el SDK debe abrir iAP. Revisa cable, puerto, AppLink y las condiciones de compatibilidad o autorización del fabricante. En **Accesorios detectados** puedes verificar de forma independiente qué expone iOS, incluso antes de pulsar **Conectar**. |
 | **Transporte conectado**, sin servicio RPC | Hubo conexión de transporte. La negociación del servicio SDL sigue pendiente o falló. Guarda el código de error y confirma la compatibilidad del software de la unidad. |
 | Respuesta de rechazo de `RegisterAppInterface` | El registro fue rechazado. Guarda el código SDL y consulta con Ford la política de AppLink, el ID y la elegibilidad de la unidad y del mercado. |
 | Registro aceptado, menú ausente o rechazado | La conectividad SDL quedó demostrada. La disponibilidad del menú depende del nivel HMI, las capacidades y la política de RPC del sistema. |
@@ -82,15 +106,16 @@ Apple delega al fabricante del accesorio MFi la autorización de aplicaciones de
 
 ### Simulator y emulador
 
-- [x] Compilación y pruebas en iPhone 17 Simulator con iOS 26.4. Doce pruebas unitarias pasaron.
+- [x] ECO-002: compilación y 22 pruebas en iPhone 17 Simulator con iOS 26.4, incluidas las pruebas de descubrimiento, redacción de la bitácora y las regresiones de SDL.
 - [x] Con el SDK real y un servidor local temporal de prueba del protocolo SDL se verificaron dos registros TCP, capacidades de prueba, aceptación y selección del menú, desconexión y nuevo registro. También se comprobó el manejo de un puerto TCP cerrado.
 - [ ] Registro aceptado por SDL Core por TCP y capacidades anunciadas. Manticore solicitó inicio de sesión y la descarga de las imágenes oficiales para ejecutar Core localmente no terminó durante la validación.
 - [ ] App visible en la HMI del emulador, menú aceptado y selección recibida.
 
 ### iPhone y vehículo
 
-- [x] Compilación arm64 para iOS y ejecución de una compilación firmada en el iPhone 17.
-- [ ] Accesorio iAP observado y transporte conectado con la unidad original.
+- [x] ECO-002: compilación firmada y 21 pruebas en el iPhone 17 físico con iOS 27.2.1, incluida una consulta real a ExternalAccessory. La prueba exclusiva de Simulator queda fuera del target físico.
+- [ ] Visibilidad y protocolos de la unidad original observados en **Accesorios detectados** con Bluetooth y USB.
+- [ ] Transporte iAP abierto con la unidad original.
 - [ ] `RegisterAppInterface` aceptado por la unidad original en **Ford SYNC físico**.
 - [ ] Capacidades anunciadas capturadas, menú seleccionado si se admite, desconexión y nuevo registro comprobados.
 

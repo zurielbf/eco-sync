@@ -1,7 +1,9 @@
 import SwiftUI
 
 struct DiagnosticsView: View {
+  @Environment(\.scenePhase) private var scenePhase
   @ObservedObject var connection: ConnectionService
+  @ObservedObject var discovery: AccessoryDiscoveryService
   @State private var mode = ConnectionMode.emulator
   @State private var host = "127.0.0.1"
   @State private var port = "12345"
@@ -10,6 +12,8 @@ struct DiagnosticsView: View {
   var body: some View {
     NavigationStack {
       Form {
+        accessorySection
+
         Section("Prueba de conexión") {
           Picker("Modo", selection: $mode) {
             ForEach(ConnectionMode.allCases) { Text($0.rawValue).tag($0) }
@@ -78,6 +82,80 @@ struct DiagnosticsView: View {
         }
       }
       .navigationTitle("EcoSync")
+      .onChange(of: scenePhase, initial: true) { _, phase in
+        if phase == .active {
+          discovery.activate(onEvent: connection.recordAccessoryEvent)
+        }
+      }
     }
+  }
+
+  private var accessorySection: some View {
+    Section {
+      LabeledContent("Accesorios visibles", value: "\(discovery.accessories.count)")
+      Button("Actualizar accesorios") { discovery.refresh() }
+      LabeledContent("Última búsqueda") {
+        if let date = discovery.lastDiscovery {
+          Text(date, format: .dateTime.day().month().hour().minute().second())
+        } else {
+          Text("No disponible")
+        }
+      }
+
+      if discovery.accessories.isEmpty {
+        Text(discovery.lastDiscovery == nil
+          ? "Búsqueda pendiente."
+          : "No se detectaron accesorios mediante ExternalAccessory. SYNC aún podría admitir AppLink.")
+      }
+      ForEach(Array(discovery.accessories.enumerated()), id: \.offset) { _, accessory in
+        accessoryDetails(accessory)
+      }
+    } header: {
+      Text("Accesorios detectados")
+    } footer: {
+      Text("La lista muestra únicamente los accesorios que iOS expone a EcoSync mediante ExternalAccessory. Una coincidencia de protocolo por sí sola no confirma acceso a iAP ni autorización de AppLink.")
+    }
+  }
+
+  private func accessoryDetails(_ accessory: AccessorySnapshot) -> some View {
+    let matches = discovery.matchingProtocols(for: accessory)
+    return DisclosureGroup {
+      LabeledContent("Nombre", value: displayValue(accessory.name))
+      LabeledContent("Fabricante", value: displayValue(accessory.manufacturer))
+      LabeledContent("Número de modelo", value: displayValue(accessory.modelNumber))
+      LabeledContent("Versión de firmware", value: displayValue(accessory.firmwareRevision))
+      LabeledContent("Versión de hardware", value: displayValue(accessory.hardwareRevision))
+      LabeledContent("Estado de conexión", value: accessory.isConnected ? "Conectado" : "Desconectado")
+      VStack(alignment: .leading, spacing: 4) {
+        Text("Protocolos anunciados")
+        Text(displayValue(accessory.protocolStrings.joined(separator: "\n")))
+          .font(.footnote.monospaced())
+          .foregroundStyle(.secondary)
+          .textSelection(.enabled)
+      }
+      if !matches.isEmpty {
+        VStack(alignment: .leading, spacing: 4) {
+          Text("Protocolos coincidentes")
+          Text(matches.joined(separator: "\n"))
+            .font(.footnote.monospaced())
+            .foregroundStyle(.secondary)
+            .textSelection(.enabled)
+        }
+      }
+    } label: {
+      VStack(alignment: .leading, spacing: 4) {
+        Text(displayValue(accessory.name))
+        Text(matches.isEmpty
+          ? "Accesorio visible sin protocolos coincidentes"
+          : "Protocolo declarado compatible encontrado")
+          .font(.footnote)
+          .foregroundStyle(.secondary)
+      }
+    }
+  }
+
+  private func displayValue(_ value: String) -> String {
+    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed.isEmpty ? "No disponible" : trimmed
   }
 }

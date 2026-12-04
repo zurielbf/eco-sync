@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		51A125A6C01340BAB73D6D03 /* AccessoryDiscoveryServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51A125A6C01340BAB73D6D04 /* AccessoryDiscoveryServiceTests.swift */; };
+		51A125A6C01340BAB73D6D01 /* AccessoryDiscoveryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51A125A6C01340BAB73D6D02 /* AccessoryDiscoveryService.swift */; };
 		2C9121D4F493CBADF3F8761E /* SmartDeviceLinkSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA5C1A76F3125BB2E897233C /* SmartDeviceLinkSession.swift */; };
 		4255F8E2527CE1E654AC381C /* SmartDeviceLink.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7A6B45831DBC2EA23855F32B /* SmartDeviceLink.xcframework */; };
 		52366BA8BFC7B7154984F692 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A43353B612E9D45E923A035E /* Foundation.framework */; };
@@ -43,6 +45,8 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		51A125A6C01340BAB73D6D04 /* AccessoryDiscoveryServiceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AccessoryDiscoveryServiceTests.swift; sourceTree = "<group>"; };
+		51A125A6C01340BAB73D6D02 /* AccessoryDiscoveryService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AccessoryDiscoveryService.swift; sourceTree = "<group>"; };
 		1746C55F7F7FBE77315C3F72 /* DiagnosticsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DiagnosticsView.swift; sourceTree = "<group>"; };
 		2C15821F55198740143D957F /* ConnectionService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ConnectionService.swift; sourceTree = "<group>"; };
 		75DE34AEA4A7A7E44BE1D698 /* ConnectionServiceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ConnectionServiceTests.swift; sourceTree = "<group>"; };
@@ -107,6 +111,7 @@
 		74CAA05C6A00DB69C26431E2 /* EcoSyncTests */ = {
 			isa = PBXGroup;
 			children = (
+				51A125A6C01340BAB73D6D04 /* AccessoryDiscoveryServiceTests.swift */,
 				75DE34AEA4A7A7E44BE1D698 /* ConnectionServiceTests.swift */,
 			);
 			name = EcoSyncTests;
@@ -124,6 +129,7 @@
 		CE65732F5A731E33AD16ADA8 /* EcoSync */ = {
 			isa = PBXGroup;
 			children = (
+				51A125A6C01340BAB73D6D02 /* AccessoryDiscoveryService.swift */,
 				2C15821F55198740143D957F /* ConnectionService.swift */,
 				1746C55F7F7FBE77315C3F72 /* DiagnosticsView.swift */,
 				90F947D7D24A8D6F331AD373 /* EcoSyncApp.swift */,
@@ -234,6 +240,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				51A125A6C01340BAB73D6D01 /* AccessoryDiscoveryService.swift in Sources */,
 				872FCCF7AC4565D24518C8F7 /* ConnectionService.swift in Sources */,
 				8051C9333755C51CE939770B /* DiagnosticsView.swift in Sources */,
 				DAA178D251503D54F3056FBA /* EcoSyncApp.swift in Sources */,
@@ -245,6 +252,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				51A125A6C01340BAB73D6D03 /* AccessoryDiscoveryServiceTests.swift in Sources */,
 				7F666F9CAF1645E984BEFB6F /* ConnectionServiceTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

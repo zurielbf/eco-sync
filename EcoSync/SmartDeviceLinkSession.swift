@@ -1,4 +1,3 @@
-import ExternalAccessory
 import Foundation
 import SmartDeviceLink
 
@@ -70,10 +69,9 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
   }
 
   private func reportAccessoryVisibility() {
-    let declared = Set(Bundle.main.object(forInfoDictionaryKey: "UISupportedExternalAccessoryProtocols") as? [String] ?? [])
-    let matches = EAAccessoryManager.shared().connectedAccessories
-      .flatMap(\.protocolStrings)
-      .filter(declared.contains)
+    let declared = AccessoryDiscoveryService.protocolDeclarations()
+    let matches = SystemExternalAccessorySource().connectedAccessories
+      .flatMap { $0.matchingProtocols(declared: declared) }
     if matches.isEmpty {
       onEvent?(.diagnostic("iOS no muestra protocolos iAP compatibles en los accesorios conectados al iniciar la prueba."))
     } else {
