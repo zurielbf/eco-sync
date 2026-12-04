@@ -1,0 +1,480 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 46;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		2C9121D4F493CBADF3F8761E /* SmartDeviceLinkSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA5C1A76F3125BB2E897233C /* SmartDeviceLinkSession.swift */; };
+		4255F8E2527CE1E654AC381C /* SmartDeviceLink.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7A6B45831DBC2EA23855F32B /* SmartDeviceLink.xcframework */; };
+		52366BA8BFC7B7154984F692 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A43353B612E9D45E923A035E /* Foundation.framework */; };
+		5C827E647F01B2D01859701E /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A43353B612E9D45E923A035E /* Foundation.framework */; };
+		77AF85B4E511ADC9362A60CB /* SmartDeviceLink.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 7A6B45831DBC2EA23855F32B /* SmartDeviceLink.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		7F666F9CAF1645E984BEFB6F /* ConnectionServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75DE34AEA4A7A7E44BE1D698 /* ConnectionServiceTests.swift */; };
+		8051C9333755C51CE939770B /* DiagnosticsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1746C55F7F7FBE77315C3F72 /* DiagnosticsView.swift */; };
+		872FCCF7AC4565D24518C8F7 /* ConnectionService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C15821F55198740143D957F /* ConnectionService.swift */; };
+		DAA178D251503D54F3056FBA /* EcoSyncApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90F947D7D24A8D6F331AD373 /* EcoSyncApp.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		CC46AB4778F6040DF50C8E6B /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 63910E55FFE7F603DBE01DB1 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 03F3090E588425231702BDCF;
+			remoteInfo = EcoSync;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		10FDEFCCBA43664A6790FA02 /* Embed Frameworks */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 10;
+			files = (
+				77AF85B4E511ADC9362A60CB /* SmartDeviceLink.xcframework in Embed Frameworks */,
+			);
+			name = "Embed Frameworks";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		1746C55F7F7FBE77315C3F72 /* DiagnosticsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DiagnosticsView.swift; sourceTree = "<group>"; };
+		2C15821F55198740143D957F /* ConnectionService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ConnectionService.swift; sourceTree = "<group>"; };
+		75DE34AEA4A7A7E44BE1D698 /* ConnectionServiceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ConnectionServiceTests.swift; sourceTree = "<group>"; };
+		7A6B45831DBC2EA23855F32B /* SmartDeviceLink.xcframework */ = {isa = PBXFileReference; includeInIndex = 1; path = SmartDeviceLink.xcframework; sourceTree = "<group>"; };
+		90F947D7D24A8D6F331AD373 /* EcoSyncApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = EcoSyncApp.swift; sourceTree = "<group>"; };
+		A43353B612E9D45E923A035E /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
+		BA5C1A76F3125BB2E897233C /* SmartDeviceLinkSession.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SmartDeviceLinkSession.swift; sourceTree = "<group>"; };
+		D3E088AF1C5671CCBEBB3A34 /* EcoSync.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = EcoSync.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		E2FEFB681A5A6ED3FE775A56 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		F09610C331CBC6184C6FC3F0 /* EcoSyncTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = EcoSyncTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		3CD4470A4CDC81D6D6675266 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5C827E647F01B2D01859701E /* Foundation.framework in Frameworks */,
+				4255F8E2527CE1E654AC381C /* SmartDeviceLink.xcframework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9CDCFD5830D62DD07913CE63 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				52366BA8BFC7B7154984F692 /* Foundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		08245F621E942D3A718DBEA1 = {
+			isa = PBXGroup;
+			children = (
+				1031C525FD52ED915F9EC52F /* Products */,
+				C54D53427058F88E5B0AF44E /* Frameworks */,
+				CE65732F5A731E33AD16ADA8 /* EcoSync */,
+				74CAA05C6A00DB69C26431E2 /* EcoSyncTests */,
+				CF49732DC6F801AEB32F344F /* Vendor */,
+			);
+			sourceTree = "<group>";
+		};
+		1031C525FD52ED915F9EC52F /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				D3E088AF1C5671CCBEBB3A34 /* EcoSync.app */,
+				F09610C331CBC6184C6FC3F0 /* EcoSyncTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		63CBE3B921C81F28D1134275 /* iOS */ = {
+			isa = PBXGroup;
+			children = (
+				A43353B612E9D45E923A035E /* Foundation.framework */,
+			);
+			name = iOS;
+			sourceTree = "<group>";
+		};
+		74CAA05C6A00DB69C26431E2 /* EcoSyncTests */ = {
+			isa = PBXGroup;
+			children = (
+				75DE34AEA4A7A7E44BE1D698 /* ConnectionServiceTests.swift */,
+			);
+			name = EcoSyncTests;
+			path = EcoSyncTests;
+			sourceTree = "<group>";
+		};
+		C54D53427058F88E5B0AF44E /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				63CBE3B921C81F28D1134275 /* iOS */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		CE65732F5A731E33AD16ADA8 /* EcoSync */ = {
+			isa = PBXGroup;
+			children = (
+				2C15821F55198740143D957F /* ConnectionService.swift */,
+				1746C55F7F7FBE77315C3F72 /* DiagnosticsView.swift */,
+				90F947D7D24A8D6F331AD373 /* EcoSyncApp.swift */,
+				BA5C1A76F3125BB2E897233C /* SmartDeviceLinkSession.swift */,
+				E2FEFB681A5A6ED3FE775A56 /* Info.plist */,
+			);
+			name = EcoSync;
+			path = EcoSync;
+			sourceTree = "<group>";
+		};
+		CF49732DC6F801AEB32F344F /* Vendor */ = {
+			isa = PBXGroup;
+			children = (
+				7A6B45831DBC2EA23855F32B /* SmartDeviceLink.xcframework */,
+			);
+			name = Vendor;
+			path = Vendor;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		03F3090E588425231702BDCF /* EcoSync */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1089C3D456E2476C4B90B2E0 /* Build configuration list for PBXNativeTarget "EcoSync" */;
+			buildPhases = (
+				58F224081384C2C8C22CD90E /* Sources */,
+				3CD4470A4CDC81D6D6675266 /* Frameworks */,
+				CDC3AB28DFE1574F0E2F655D /* Resources */,
+				10FDEFCCBA43664A6790FA02 /* Embed Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = EcoSync;
+			productName = EcoSync;
+			productReference = D3E088AF1C5671CCBEBB3A34 /* EcoSync.app */;
+			productType = "com.apple.product-type.application";
+		};
+		74246850D8BF884EC62FEBDD /* EcoSyncTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = BC9DBAE1321A81774457E83F /* Build configuration list for PBXNativeTarget "EcoSyncTests" */;
+			buildPhases = (
+				C345C5C0330666F9EE368D33 /* Sources */,
+				9CDCFD5830D62DD07913CE63 /* Frameworks */,
+				4A4A2555EDC0401349FE0C5D /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				6DBCF923D7E4E74DAAF60858 /* PBXTargetDependency */,
+			);
+			name = EcoSyncTests;
+			productName = EcoSyncTests;
+			productReference = F09610C331CBC6184C6FC3F0 /* EcoSyncTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		63910E55FFE7F603DBE01DB1 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = FB7D5316F4F123A514739FE3 /* Build configuration list for PBXProject "EcoSync" */;
+			compatibilityVersion = "Xcode 3.2";
+			developmentRegion = "es-MX";
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				"es-MX",
+				Base,
+			);
+			mainGroup = 08245F621E942D3A718DBEA1;
+			minimizedProjectReferenceProxies = 0;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 1031C525FD52ED915F9EC52F /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				03F3090E588425231702BDCF /* EcoSync */,
+				74246850D8BF884EC62FEBDD /* EcoSyncTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		4A4A2555EDC0401349FE0C5D /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		CDC3AB28DFE1574F0E2F655D /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		58F224081384C2C8C22CD90E /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				872FCCF7AC4565D24518C8F7 /* ConnectionService.swift in Sources */,
+				8051C9333755C51CE939770B /* DiagnosticsView.swift in Sources */,
+				DAA178D251503D54F3056FBA /* EcoSyncApp.swift in Sources */,
+				2C9121D4F493CBADF3F8761E /* SmartDeviceLinkSession.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C345C5C0330666F9EE368D33 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7F666F9CAF1645E984BEFB6F /* ConnectionServiceTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		6DBCF923D7E4E74DAAF60858 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = EcoSync;
+			target = 03F3090E588425231702BDCF /* EcoSync */;
+			targetProxy = CC46AB4778F6040DF50C8E6B /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		53809D867B804B5F3D4DC7C5 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.zurielbf.ecosync.tests;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/EcoSync.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/EcoSync";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		596472DA4381881FD75392BE /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		5D038E622A52891769AB08F9 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		BAAF04B79251C57D8A739253 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = EcoSync/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = com.zurielbf.ecosync;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		DBF21C255E777084C87C79DD /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = EcoSync/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = com.zurielbf.ecosync;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		F13E445356B6D4ADE40C8AB6 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.zurielbf.ecosync.tests;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/EcoSync.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/EcoSync";
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		1089C3D456E2476C4B90B2E0 /* Build configuration list for PBXNativeTarget "EcoSync" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				BAAF04B79251C57D8A739253 /* Release */,
+				DBF21C255E777084C87C79DD /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		BC9DBAE1321A81774457E83F /* Build configuration list for PBXNativeTarget "EcoSyncTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				53809D867B804B5F3D4DC7C5 /* Release */,
+				F13E445356B6D4ADE40C8AB6 /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		FB7D5316F4F123A514739FE3 /* Build configuration list for PBXProject "EcoSync" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				596472DA4381881FD75392BE /* Debug */,
+				5D038E622A52891769AB08F9 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 63910E55FFE7F603DBE01DB1 /* Project object */;
+}
