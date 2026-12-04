@@ -1,0 +1,67 @@
+# AGENTS.md — EcoSync
+
+## Mission
+EcoSync is an experimental, read-only-first iOS companion application for a factory Ford EcoSport 2018 Impulse head unit. The first milestone is to establish whether a native iPhone application can register with the actual unit using Ford AppLink / SmartDeviceLink (SDL). Do not claim real-vehicle connectivity until it has been demonstrated on the user's hardware.
+
+## Known hardware (user-verified, December 2026)
+- Vehicle: Ford EcoSport Impulse 2018, 1.5 L three-cylinder Dragon, manual transmission.
+- Original radio reports **SYNC 3 version 2.3.18095**.
+- Small **non-touchscreen** display with physical buttons and rotary OK control, plus USB ports and Bluetooth.
+- iPhone 17 can play and browse music through the radio over USB and Bluetooth.
+- SYNC's Mobile Apps screen currently reports no additional applications found.
+- Music playback and USB connectivity are **not** proof that SDL registration works.
+- No CarPlay, graphics projection, arbitrary head-unit UI, vehicle data access or application approval has been verified.
+
+## Engineering principles
+1. Be evidence-driven. Separate **verified**, **implemented**, **emulated**, **device-tested**, and **blocked/unverified** capabilities in all reports.
+2. Do not invent Apple entitlements, Ford app approvals, protocol compatibility, SDK methods, head-unit capabilities or test results. Look up exact APIs from the locally available SDK and official documentation.
+3. Preserve the OEM head unit and vehicle configuration. **No ECU/APIM flashing, CAN injection, diagnostic writes, module coding, hidden-menu changes, jailbreak, or firmware alterations** as part of this project.
+4. Do not attempt to bypass Apple MFi / iAP, code signing, accessory protocol permissions, Ford authorization, or AppLink review requirements.
+5. First develop a safe observable proof of connection; navigation, music integration and OBD2 diagnostics are future phases, not MVP acceptance criteria.
+6. Avoid collecting or publishing VIN, device identifiers, location, health, contacts or raw diagnostic logs. Mask sensitive information in samples and screenshots.
+7. Use a real physical iPhone for iAP/USB validation. A simulator/emulator success must never be described as actual Ford hardware validation.
+8. Keep changes focused, reversible and testable. Prefer the smallest feature that disproves an assumption early.
+
+## Stack & architecture
+- Native **Swift** and **SwiftUI** for the iOS diagnostic/status UI.
+- SmartDeviceLink iOS SDK for SDL integration; use an existing downloaded SDK if accessible, otherwise use an officially supported versioned dependency and pin it. Do not vendor a full SDK into this repository without a concrete reason.
+- Use Apple ExternalAccessory only where documented and authorized; configure required Info.plist protocol strings from verified SDK/official guidance, not guesses.
+- Keep SDL transport/session handling behind an abstraction; SwiftUI views must not directly control connection lifecycle.
+- Prefer a lean structure: App entry point, Connection/SDL service, observable state, diagnostics/logging and tests. Do not introduce backends, accounts, analytics, cloud services, OBD2 packages or paid dependencies for milestone 1.
+- Dependency injection for mock/fake transports; cancellation and reconnect states must be explicit.
+- Minimum iOS version and Xcode/Swift versions should be selected based on the installed tooling and SDK compatibility, then recorded in README.
+
+## Code conventions
+- 2-space indentation for Swift, JSON, YAML, Markdown code examples where practical.
+- Clear English identifiers and code comments; user-facing copy in **Spanish (Mexico)**.
+- Small, single-purpose types; explicit errors and state transitions; avoid forced unwraps and silent catches.
+- Use structured, privacy-preserving diagnostics with timestamps, transport, connection/registration state and actionable error descriptions. No secrets in logs.
+- Prefer built-in frameworks and maintainable code over speculative abstractions. No placeholder SDK calls that cannot compile.
+
+## Milestone 1: SDL connectivity feasibility
+1. Inspect this repository, local toolchain and the downloaded SDK. Report exact SDK revision/version and relevant build constraints.
+2. Research and document official SDL iOS SDK integration, transport options, emulator setup and the Ford iAP/USB requirements, with source links.
+3. Produce a minimal buildable iOS app labeled **EcoSync**, showing a connection state and a bounded debug event history.
+4. Implement an **emulator/TCP development mode** separately from **real-car iAP/USB mode**. Do not silently fall back from iAP to TCP and claim hardware connectivity.
+5. If an SDL core registers the app, display actual negotiated capabilities and application/session state. Only attempt a minimal safe text/menu interaction when that core confirms support.
+6. Make the user-visible diagnostic states accurate: idle, looking for accessory, transport connected, registering, registered, disconnected, blocked/error. Distinguish accessory detection from successful SDL registration.
+7. Document a safe, parked-vehicle test procedure for iPhone 17 + OEM SYNC 3 2.3.18095, including same-device pairing/USB checks and app running in foreground.
+8. If a transport, entitlement, approval or SDK API prevents the real-vehicle test, explain the exact blocker and available compliant paths. Do not fabricate a workaround.
+
+## Validation & delivery
+- Provide tests for the state machine and logging/redaction; mock transport events should cover success, disconnect, retry, denial and unavailable accessory.
+- Run builds/tests if Xcode and a suitable runtime are available. If not, report them as **not run** and provide exact reproduction commands.
+- Maintain README.md with architecture, setup, SDK pin, known limitations and a checklist distinguishing emulator and real-car results.
+- Never alter production vehicle modules, never auto-upload logs, and never expose personal/device details in Git.
+- In every task summary include: files changed, commands run, passed/failed/not-run checks, evidence obtained, unresolved issues and the next **single** feasibility test.
+- Do not commit, push, open PRs, or deploy unless the user explicitly authorizes that action in the task. Work locally on the current checkout by default.
+
+## References
+- https://github.com/smartdevicelink/sdl_ios
+- https://smartdevicelink.com/en/guides/iOS/getting-started/example-apps/
+- https://smartdevicelink.com/en/guides/iOS/getting-started/integration-basics-ios/
+- https://smartdevicelink.com/en/guides/iOS/getting-started/sdk-configuration/
+- https://developer.apple.com/documentation/externalaccessory/
+- https://smartdevicelink.com/members/ford/
+
+When a reference disagrees with observed behavior or current upstream source, document the discrepancy instead of guessing.
