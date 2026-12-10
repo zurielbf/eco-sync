@@ -103,7 +103,7 @@ final class SimulatedNavigationProvider: NavigationProvider {
   }
 }
 
-struct NowPlayingState {
+struct NowPlayingState: Equatable {
   enum Playback: String {
     case playing = "Reproduciendo"
     case paused = "En pausa"
@@ -114,6 +114,7 @@ struct NowPlayingState {
   var playback: Playback?
 }
 
+@MainActor
 protocol NowPlayingProvider: AnyObject {
   var state: NowPlayingState { get }
   func togglePlayback()
@@ -122,6 +123,7 @@ protocol NowPlayingProvider: AnyObject {
 }
 
 final class SimulatedNowPlayingProvider: NowPlayingProvider {
+  nonisolated init() {}
   private let tracks = [
     ("Amanecer", "Horizonte"),
     ("Camino de regreso", "Estación Norte"),

@@ -20,6 +20,8 @@
 	<string>0.1.0</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<key>NSAppleMusicUsageDescription</key>
+	<string>EcoSync usa el acceso a Música para mostrar la pista en SYNC y controlar tu reproducción si lo eliges.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>EcoSync usa la red local para conectarse a un emulador de SmartDeviceLink por TCP.</string>
 	<key>UILaunchScreen</key>

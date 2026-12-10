@@ -1,7 +1,7 @@
 # AGENTS.md — EcoSync
 
 ## Mission
-EcoSync is an experimental, read-only-first iOS companion application for private, personal use with a factory Ford EcoSport 2018 Impulse head unit. The owner verified the initial Ford AppLink / SmartDeviceLink (SDL) connection with the factory unit. The current milestone adds a unified text screen using simulated navigation and media. Record which features have been demonstrated on the owner's hardware.
+EcoSync is an experimental, read-only-first iOS companion application for private, personal use with a factory Ford EcoSport 2018 Impulse head unit. The owner verified the initial Ford AppLink / SmartDeviceLink (SDL) connection with the factory unit. The current milestone compares the standard SDL registration with a diagnostic MEDIA profile and adds optional Apple Music metadata and controls while retaining simulated navigation. Record which features have been demonstrated on the owner's hardware.
 
 EcoSync is installed locally with development signing. App Store publication, TestFlight, commercial distribution, and monetization are outside the project scope.
 
@@ -10,7 +10,7 @@ EcoSync is installed locally with development signing. App Store publication, Te
 - Original radio reports **SYNC 3 version 2.3.18095**.
 - Small **non-touchscreen** display with physical buttons and rotary OK control, plus USB ports and Bluetooth.
 - Target physical device: **iPhone 18 Pro**. Previous audio playback and browsing over USB and Bluetooth were observed on an iPhone 17.
-- The owner verified EcoSync in the native SYNC Mobile Apps menu using SDL iOS SDK **7.6.1** and development ID `1234`. The head unit displayed **EcoSync — Conectado**. The unified driving screen and audio coexistence remain pending a parked-vehicle test.
+- The owner verified EcoSync in the native SYNC Mobile Apps menu using SDL iOS SDK **7.6.1** and development ID `1234`. The head unit displayed **EcoSync — Conectado**. On RPC **4.2**, the owner verified rendering of all four text fields and dynamic updates for simulated navigation and media. The head unit clipped lines earlier than advertised. Selecting Bluetooth audio appeared to move EcoSync to HMI BACKGROUND while it remained registered. ECO-005 audio coexistence and MEDIA source selection remain to be verified.
 - Music playback and USB connectivity are **not** proof that SDL registration works.
 - No CarPlay, graphics projection, arbitrary head-unit UI, vehicle data access or application approval has been verified.
 
@@ -19,7 +19,7 @@ EcoSync is installed locally with development signing. App Store publication, Te
 2. Do not invent Apple entitlements, Ford app approvals, protocol compatibility, SDK methods, head-unit capabilities or test results. Look up exact APIs from the locally available SDK and official documentation.
 3. Preserve the OEM head unit and vehicle configuration. **No ECU/APIM flashing, CAN injection, diagnostic writes, module coding, hidden-menu changes, jailbreak, or firmware alterations** as part of this project.
 4. Do not attempt to bypass Apple MFi / iAP, code signing, accessory protocol permissions, Ford authorization, or AppLink review requirements.
-5. Keep driving guidance and media explicitly simulated in ECO-004. Reserve real GPS routing, audio playback integration, and OBD2 diagnostics for separate milestones.
+5. Label simulated navigation and demo media clearly. Apple Music uses the native Music queue by user authorization. Record metadata, iOS audio route, SDL audio state, and the selected Ford source as separate observations. Real GPS and OBD2 remain outside ECO-005.
 6. Avoid collecting or publishing VIN, device identifiers, location, health, contacts or raw diagnostic logs. Mask sensitive information in samples and screenshots.
 7. Use a real physical iPhone for iAP/USB validation. A simulator/emulator success must never be described as actual Ford hardware validation.
 8. Keep changes focused, reversible and testable. Prefer the smallest feature that disproves an assumption early.

@@ -1,3 +1,5 @@
+import Combine
+import SmartDeviceLink
 import XCTest
 @testable import EcoSync
 
@@ -5,12 +7,13 @@ import XCTest
 final class DrivingScreenTests: XCTestCase {
   private let activeDisplay = DrivingDisplay(
     fields: (1...4).map { DrivingTextField(number: $0, width: 42, encoding: .utf8) },
-    isForeground: true, showAllowed: true
+    hmi: .init(level: "FULL", context: "MAIN"), showAllowed: true
   )
 
   func testTrackAndManeuverChangesPreserveTheOtherSection() throws {
     let navigation = SimulatedNavigationProvider()
     let presenter = DrivingScreenPresenter(navigation: navigation)
+    presenter.setLineLimit(30)
     presenter.start()
     defer { presenter.reset() }
     let first = try XCTUnwrap(presenter.preview)
@@ -29,6 +32,103 @@ final class DrivingScreenTests: XCTestCase {
     let navigationChanged = try XCTUnwrap(presenter.preview)
     XCTAssertTrue(navigationChanged.lines[0].text.contains("Sigue recto"))
     XCTAssertEqual(Array(navigationChanged.lines.suffix(2)), Array(trackChanged.lines.suffix(2)))
+  }
+
+  func testAppleMusicExternalTrackChangePreservesNavigationAndReconnectRestoresLatestMedia() throws {
+    let client = MusicPlaybackStub(access: .authorized)
+    client.snapshot = .init(title: "Primera", artist: "Artista A", playback: .playing)
+    let presenter = DrivingScreenPresenter(appleMusicClient: client, interval: 0)
+    presenter.selectMedia(.appleMusic)
+    presenter.start()
+    defer { presenter.reset() }
+    var frames: [DrivingFrame] = []
+    presenter.connect { frame, done in frames.append(frame); done(nil) }
+    presenter.updateDisplay(activeDisplay)
+    let initial = try XCTUnwrap(frames.last)
+    XCTAssertEqual(initial.lines[0].text, "350 m | Derecha")
+    XCTAssertTrue(initial.lines[1].text.hasPrefix("SIM "))
+    XCTAssertEqual(initial.lines[2].text, "Primera")
+
+    client.update(.init(title: "Segunda", artist: "Artista B", playback: .paused))
+    XCTAssertEqual(presenter.media.playback, .paused)
+    let changed = try XCTUnwrap(frames.last)
+    XCTAssertEqual(changed.lines.prefix(2), initial.lines.prefix(2))
+    XCTAssertEqual(changed.lines[2].text, "Segunda")
+    XCTAssertEqual(changed.lines[3].text, "Artista B")
+
+    presenter.disconnect()
+    client.update(.init(title: "Una pista muy larga de prueba", artist: "Artista C", playback: .playing))
+    presenter.connect { frame, done in frames.append(frame); done(nil) }
+    presenter.updateDisplay(activeDisplay)
+    let restored = try XCTUnwrap(frames.last)
+    XCTAssertEqual(restored.lines[3].text, "Artista C")
+    XCTAssertTrue(restored.lines.allSatisfy { $0.text.utf16.count <= 18 })
+    presenter.setLineLimit(22)
+    XCTAssertEqual(presenter.lineLimit, 22)
+    XCTAssertTrue(restored.lines[2].text.hasSuffix("..."))
+    XCTAssertNotEqual(presenter.preview?.lines[2], restored.lines[2])
+  }
+
+  func testDeniedMusicAccessClearsMetadataAndLeavesMockAvailable() async {
+    let client = MusicPlaybackStub(access: .notDetermined)
+    client.snapshot = .init(title: "Información privada", artist: "Artista")
+    let presenter = DrivingScreenPresenter(appleMusicClient: client)
+    presenter.selectMedia(.appleMusic)
+    await presenter.requestMusicAccess()
+
+    XCTAssertEqual(presenter.musicAccess, .denied)
+    XCTAssertFalse(presenter.hasAuthorizedMusic)
+    XCTAssertNil(presenter.media.title)
+    XCTAssertEqual(client.observationCount, 0)
+    presenter.nextTrack()
+    XCTAssertTrue(client.commands.isEmpty)
+
+    presenter.selectMedia(.demo)
+    presenter.nextTrack()
+    XCTAssertEqual(presenter.media.title, "Camino de regreso")
+  }
+
+  func testSystemMusicAdapterCanBeReadWithoutPromptingForAuthorization() {
+    let client = MusicKitSystemPlaybackClient()
+    let snapshot = client.snapshot
+    if client.access != .authorized {
+      XCTAssertEqual(snapshot, NowPlayingState())
+    }
+  }
+
+  func testAuthorizedControlsUseSystemPlayerAndReportErrors() async {
+    let client = MusicPlaybackStub(access: .authorized)
+    client.snapshot = .init(title: "Primera", artist: "Artista A", playback: .paused)
+    let presenter = DrivingScreenPresenter(appleMusicClient: client)
+    presenter.selectMedia(.appleMusic)
+
+    let played = expectation(description: "System player reports playing")
+    let playback = presenter.$media
+      .filter { $0.playback == .playing }.prefix(1).sink { _ in played.fulfill() }
+    presenter.togglePlayback()
+    await fulfillment(of: [played], timeout: 2)
+    XCTAssertEqual(client.commands, [.toggle])
+    playback.cancel()
+
+    let failed = expectation(description: "System player reports a command failure")
+    let error = presenter.$musicMessage.compactMap { $0 }.prefix(1).sink { _ in failed.fulfill() }
+    client.shouldFail = true
+    presenter.previousTrack()
+    await fulfillment(of: [failed], timeout: 2)
+    XCTAssertEqual(client.commands, [.toggle, .previous])
+    error.cancel()
+  }
+
+  func testSDLMediaTypeDerivesLegacyMediaFlagWithoutChangingEmulator() {
+    let media = SmartDeviceLinkSession.lifecycleConfiguration(for: .vehicle(appID: "1234", profile: .media))
+    XCTAssertEqual(media.appType, .media)
+    XCTAssertTrue(media.isMedia)
+    XCTAssertFalse(media.tcpDebugMode)
+    let standard = SmartDeviceLinkSession.lifecycleConfiguration(for: .vehicle(appID: "1234"))
+    XCTAssertFalse(standard.isMedia)
+    let emulator = SmartDeviceLinkSession.lifecycleConfiguration(for: .emulator(host: "localhost", port: 12345))
+    XCTAssertFalse(emulator.isMedia)
+    XCTAssertTrue(emulator.tcpDebugMode)
   }
 
   func testDeterministicRoutePausesAndVisitsAllManeuvers() {
@@ -95,6 +195,7 @@ final class DrivingScreenTests: XCTestCase {
     var clock: TimeInterval = 0
     var frames: [DrivingFrame] = []
     let presenter = DrivingScreenPresenter(now: { clock })
+    presenter.setLineLimit(30)
     presenter.connect { frame, done in frames.append(frame); done(nil) }
     presenter.updateDisplay(activeDisplay)
     presenter.flush()
@@ -116,20 +217,67 @@ final class DrivingScreenTests: XCTestCase {
     var frames: [DrivingFrame] = []
     let presenter = DrivingScreenPresenter(interval: 0)
     presenter.connect { frame, done in frames.append(frame); done(nil) }
-    presenter.updateDisplay(.init(fields: activeDisplay.fields, isForeground: false, showAllowed: true))
+    presenter.updateDisplay(.init(fields: activeDisplay.fields, hmi: .init(level: "BACKGROUND", context: "MAIN"), showAllowed: true))
     presenter.nextTrack()
-    presenter.updateDisplay(.init(fields: activeDisplay.fields, isForeground: true, showAllowed: false))
+    presenter.updateDisplay(.init(fields: activeDisplay.fields, hmi: .init(level: "FULL", context: "MAIN"), showAllowed: false))
     XCTAssertTrue(frames.isEmpty)
     presenter.updateDisplay(activeDisplay)
     XCTAssertEqual(frames.count, 1)
-    presenter.updateDisplay(.init(fields: activeDisplay.fields, isForeground: false, showAllowed: true))
+    presenter.updateDisplay(.init(fields: activeDisplay.fields, hmi: .init(level: "BACKGROUND", context: "MAIN"), showAllowed: true))
     presenter.updateDisplay(activeDisplay)
     XCTAssertEqual(frames.count, 2)
     XCTAssertEqual(frames.first, frames.last)
   }
 
+  func testRPC42FullDispatchesFromWireMainInsteadOfTheUninitializedSDKGetter() throws {
+    let notification = SDLOnHMIStatus()
+    notification.parameters["hmiLevel"] = "FULL"
+    notification.parameters["systemContext"] = "MAIN"
+    notification.parameters["audioStreamingState"] = "NOT_AUDIBLE"
+    let hmi = try XCTUnwrap(SmartDeviceLinkSession.drivingStatus(from: notification))
+    XCTAssertEqual(hmi.context, "MAIN")
+    let presenter = DrivingScreenPresenter(interval: 0)
+    var frames: [DrivingFrame] = []
+    presenter.connect { frame, done in frames.append(frame); done(nil) }
+
+    presenter.updateDisplay(.init(fields: activeDisplay.fields, hmi: hmi, showAllowed: true, isRPC42: true))
+
+    XCTAssertEqual(frames.count, 1)
+    XCTAssertEqual(frames.first?.lines.count, 4)
+  }
+
+  func testRPC42MissingContextRequiresKnownDistractionOffAndNoPriorBlockingContext() throws {
+    let notification = SDLOnHMIStatus()
+    notification.parameters["hmiLevel"] = "FULL"
+    let hmi = try XCTUnwrap(SmartDeviceLinkSession.drivingStatus(from: notification))
+    XCTAssertNil(hmi.context)
+    var display = DrivingDisplay(fields: activeDisplay.fields, hmi: hmi, showAllowed: true, isRPC42: true)
+    XCTAssertFalse(display.blockers.isEmpty)
+    display.distraction = "DD_OFF"
+    XCTAssertTrue(display.blockers.isEmpty)
+    display.lastExplicitContext = "MENU"
+    XCTAssertFalse(display.blockers.isEmpty)
+    display.lastExplicitContext = nil
+    display.distraction = "DD_ON"
+    display.isRPC42 = false
+    XCTAssertEqual(display.blockers.count, 2)
+  }
+
+  func testFullUnknownOrObscuredContextAndDistractionStillBlockShow() {
+    for context in ["MENU", "VRSESSION", "ALERT", "HMI_OBSCURED", "UNRECOGNIZED"] {
+      let display = DrivingDisplay(fields: activeDisplay.fields,
+        hmi: .init(level: "FULL", context: context), showAllowed: false,
+        isRPC42: true, distraction: "DD_ON")
+      XCTAssertEqual(display.blockers.count, 3, context)
+    }
+    let display = DrivingDisplay(fields: activeDisplay.fields,
+      hmi: .init(level: "FULL", context: "MAIN"), showAllowed: true, distraction: "DD_ON")
+    XCTAssertEqual(display.blockers, ["Restricción de distracción SDL: DD_ON"])
+  }
+
   func testDisconnectRestoresLatestFrameAndIgnoresOldReply() {
     let presenter = DrivingScreenPresenter(interval: 0)
+    presenter.setLineLimit(30)
     var oldReply: ((String?) -> Void)?
     presenter.connect { _, done in oldReply = done }
     presenter.updateDisplay(activeDisplay)
@@ -157,8 +305,35 @@ final class DrivingScreenTests: XCTestCase {
     presenter.updateDisplay(activeDisplay)
     XCTAssertEqual(calls, 1)
     XCTAssertTrue(presenter.outputStatus.contains("DISALLOWED"))
-    presenter.updateDisplay(.init(fields: activeDisplay.fields, isForeground: false, showAllowed: true))
+    presenter.updateDisplay(.init(fields: activeDisplay.fields, hmi: .init(level: "BACKGROUND", context: "MAIN"), showAllowed: true))
     presenter.updateDisplay(activeDisplay)
     XCTAssertEqual(calls, 2)
+  }
+}
+
+@MainActor
+final class MusicPlaybackStub: SystemPlaybackClient {
+  var access: MusicAccess
+  var snapshot = NowPlayingState()
+  private(set) var commands: [MusicCommand] = []
+  private(set) var observationCount = 0
+  var shouldFail = false
+  private var changed: (() -> Void)?
+
+  init(access: MusicAccess) { self.access = access }
+  func requestAccess() async { if access == .notDetermined { access = .denied } }
+  func observe(_ changed: @escaping () -> Void) -> AnyCancellable {
+    self.changed = changed
+    observationCount += 1
+    return AnyCancellable { [weak self] in self?.changed = nil }
+  }
+  func perform(_ command: MusicCommand) async throws {
+    commands.append(command)
+    if shouldFail { throw CocoaError(.featureUnsupported) }
+    if command == .toggle { snapshot.playback = snapshot.playback == .playing ? .paused : .playing }
+  }
+  func update(_ snapshot: NowPlayingState) {
+    self.snapshot = snapshot
+    changed?()
   }
 }

@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import AVFAudio
 
 enum ConnectionMode: String, CaseIterable, Identifiable {
   case emulator = "Emulador TCP"
@@ -15,11 +16,22 @@ enum ConnectionMode: String, CaseIterable, Identifiable {
   }
 }
 
+enum SDLRegistrationProfile: String, CaseIterable, Identifiable {
+  case standard = "Sin medios"
+  case media = "MEDIA · diagnóstico"
+  var id: Self { self }
+}
+
 enum ConnectionConfiguration {
   static let developmentAppID = "1234"
 
   case emulator(host: String, port: UInt16)
-  case vehicle(appID: String)
+  case vehicle(appID: String, profile: SDLRegistrationProfile = .standard)
+
+  var profile: SDLRegistrationProfile {
+    if case .vehicle(_, let profile) = self { return profile }
+    return .standard
+  }
 
   var mode: ConnectionMode {
     switch self {
@@ -92,8 +104,10 @@ final class ConnectionService: ObservableObject {
   @Published private(set) var events: [ConnectionEvent] = []
   @Published private(set) var isActive = false
   @Published private(set) var isClosing = false
+  @Published private(set) var registrationProfile = SDLRegistrationProfile.standard
+  @Published private(set) var iosAudioRoute = "Sin datos"
 
-  let driving = DrivingScreenPresenter()
+  let driving: DrivingScreenPresenter
 
   private let makeSession: () -> any SDLSession
   private let timeout: Duration
@@ -110,18 +124,24 @@ final class ConnectionService: ObservableObject {
   private var session: (any SDLSession)?
   private var sessionID: UUID?
   private var timeoutTask: Task<Void, Never>?
+  private var routeObservation: AnyCancellable?
 
   init(
     timeout: Duration = .seconds(45),
     supportsAccessory: Bool = ConnectionService.platformSupportsAccessory,
+    appleMusicClient: (any SystemPlaybackClient)? = nil,
     makeSession: @escaping () -> any SDLSession
   ) {
     self.timeout = timeout
     self.supportsAccessory = supportsAccessory
     self.makeSession = makeSession
+    driving = DrivingScreenPresenter(appleMusicClient: appleMusicClient)
   }
 
-  func connect(mode: ConnectionMode, host: String, port: String, appID: String) {
+  func connect(
+    mode: ConnectionMode, host: String, port: String, appID: String,
+    profile: SDLRegistrationProfile = .standard
+  ) {
     guard !isActive, !isClosing else { return }
     self.mode = mode
     lastError = nil
@@ -148,9 +168,36 @@ final class ConnectionService: ObservableObject {
         fail("Ingresa el ID de aplicación SDL para la prueba en el vehículo.")
         return
       }
-      configuration = .vehicle(appID: identifier)
+      guard profile != .media || driving.hasAuthorizedMusic else {
+        fail("Elige Apple Music y autoriza el acceso antes de registrar EcoSync como MEDIA.")
+        return
+      }
+      configuration = .vehicle(appID: identifier, profile: profile)
     }
     begin(configuration)
+  }
+
+  func observeAudioRoute() {
+    if routeObservation == nil {
+      routeObservation = NotificationCenter.default
+        .publisher(for: AVAudioSession.routeChangeNotification)
+        .receive(on: RunLoop.main)
+        .sink { [weak self] in
+          let reason = ($0.userInfo?[AVAudioSessionRouteChangeReasonKey] as? NSNumber)?.intValue
+          self?.refreshAudioRoute(reason: reason)
+        }
+    }
+    refreshAudioRoute()
+    driving.refreshMusicAccess()
+  }
+
+  private func refreshAudioRoute(reason: Int? = nil) {
+    let ports = AVAudioSession.sharedInstance().currentRoute.outputs.map { $0.portType.rawValue }
+    let route = ports.isEmpty ? "Sin salida informada" : ports.joined(separator: ", ")
+    guard iosAudioRoute != route || reason != nil else { return }
+    iosAudioRoute = route
+    let detail = reason.map { " (motivo iOS \($0))" } ?? ""
+    append("Ruta de audio que iOS informa a EcoSync: \(route)\(detail).")
   }
 
   func recordAccessoryEvent(_ event: AccessoryDiscoveryEvent) {
@@ -171,6 +218,7 @@ final class ConnectionService: ObservableObject {
     self.session = session
     sessionID = id
     isActive = true
+    registrationProfile = configuration.profile
     let waiting: ConnectionState = configuration.mode == .vehicle ? .waitingForAccessory : .waitingForEmulator
     transition(waiting, "Inició la prueba por \(configuration.mode.transport).")
     scheduleTimeout(for: id)

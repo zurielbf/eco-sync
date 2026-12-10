@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		77C55169314F4FB6BD8C140A /* AppleMusicNowPlaying.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77C55169314F4FB6BD8C140B /* AppleMusicNowPlaying.swift */; };
 		F16177D84BD0454D9FC9E6C2 /* DrivingScreenTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF464469F3CB496383CF8CDB /* DrivingScreenTests.swift */; };
 		4C6904E0E2CE42F7A44FB5BB /* DrivingPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B94E3BD497F4DEAB5C67288 /* DrivingPreview.swift */; };
 		0E40B388696441C89AC307D8 /* DrivingScreenPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A977AD476CF3490699B563C1 /* DrivingScreenPresenter.swift */; };
@@ -49,6 +50,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		77C55169314F4FB6BD8C140B /* AppleMusicNowPlaying.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppleMusicNowPlaying.swift; sourceTree = "<group>"; };
 		BF464469F3CB496383CF8CDB /* DrivingScreenTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DrivingScreenTests.swift; sourceTree = "<group>"; };
 		2B94E3BD497F4DEAB5C67288 /* DrivingPreview.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DrivingPreview.swift; sourceTree = "<group>"; };
 		A977AD476CF3490699B563C1 /* DrivingScreenPresenter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DrivingScreenPresenter.swift; sourceTree = "<group>"; };
@@ -140,6 +142,7 @@
 			children = (
 				51A125A6C01340BAB73D6D02 /* AccessoryDiscoveryService.swift */,
 				2C15821F55198740143D957F /* ConnectionService.swift */,
+				77C55169314F4FB6BD8C140B /* AppleMusicNowPlaying.swift */,
 				7FE939E7FA644FCC84835779 /* DrivingData.swift */,
 				A977AD476CF3490699B563C1 /* DrivingScreenPresenter.swift */,
 				2B94E3BD497F4DEAB5C67288 /* DrivingPreview.swift */,
@@ -254,6 +257,7 @@
 			files = (
 				51A125A6C01340BAB73D6D01 /* AccessoryDiscoveryService.swift in Sources */,
 				872FCCF7AC4565D24518C8F7 /* ConnectionService.swift in Sources */,
+				77C55169314F4FB6BD8C140A /* AppleMusicNowPlaying.swift in Sources */,
 				DB69B84FA698444AB2CE1A73 /* DrivingData.swift in Sources */,
 				0E40B388696441C89AC307D8 /* DrivingScreenPresenter.swift in Sources */,
 				4C6904E0E2CE42F7A44FB5BB /* DrivingPreview.swift in Sources */,

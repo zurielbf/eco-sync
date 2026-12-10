@@ -4,7 +4,7 @@ Prueba de conectividad SmartDeviceLink (SDL) para un **Ford EcoSport Impulse 201
 
 EcoSync es una aplicación privada de uso personal. Se instala directamente mediante firma de desarrollo en el **iPhone 18 Pro**. No se planean publicaciones en App Store, TestFlight, distribución comercial ni monetización.
 
-El propietario confirmó el registro con el **iPhone 18 Pro**, SDL **7.6.1** y el ID de desarrollo `1234` en la unidad original. EcoSync apareció en **Aplicaciones móviles** y SYNC mostró **EcoSync — Conectado**. La pantalla de conducción de ECO-004 todavía requiere validación en ese vehículo.
+El propietario confirmó el registro con el **iPhone 18 Pro**, SDL **7.6.1** y el ID de desarrollo `1234` en la unidad original. EcoSync apareció en **Aplicaciones móviles** y SYNC mostró **EcoSync — Conectado**. En RPC **4.2**, el propietario verificó los cuatro campos de texto y los cambios dinámicos de navegación y medios simulados. SYNC cortó el texto antes del límite anunciado. Al elegir audio Bluetooth, EcoSync pareció pasar a HMI `BACKGROUND` y siguió registrado.
 
 ## Requisitos y dependencia
 
@@ -31,7 +31,8 @@ El script usa `~/Downloads/SmartDeviceLink-7.6.1.xcframework.zip` cuando está d
 | `EcoSync/AccessoryDiscoveryService.swift` | Lectura de ExternalAccessory, observación de cambios y coincidencia con las declaraciones de la app |
 | `EcoSync/SmartDeviceLinkSession.swift` | Adaptador de SDLManager, capacidades, menú, estados y envío de texto con `Show` |
 | `EcoSync/DrivingData.swift`, `EcoSync/DrivingScreenPresenter.swift` | Proveedores inyectables, simulaciones, composición y ritmo de envío |
-| `EcoSync/DrivingPreview.swift` | Vista previa y controles de simulación en el iPhone |
+| `EcoSync/DrivingPreview.swift` | Vista previa, controles y límite de ancho en el iPhone |
+| `EcoSync/AppleMusicNowPlaying.swift` | Autorización, metadatos y controles de la cola nativa de Música |
 | `EcoSync/Info.plist` | Protocolos iAP publicados por SDL, modo de accesorio externo y descripción de acceso a red local |
 | `EcoSyncTests/` | Pruebas unitarias con un transporte controlado |
 | `Scripts/prepare-sdl.sh` | Instalación reproducible del SDK fijado |
@@ -40,21 +41,19 @@ El modo TCP usa la configuración de depuración del SDK y el ID de prueba `1234
 
 Cuando SDL confirma el registro, el adaptador lee versión RPC, datos de pantalla, plantillas, botones y diseños de menú cuando el sistema los anuncia. Espera a que el SDK esté listo y EcoSync tenga nivel HMI `FULL` antes de intentar `AddCommand`. Si la unidad anuncia diseños de menú o capacidades de pantalla y entrada compatibles con el menú de texto de SDL clásico, solicita **EcoSync — Conectado** como comando de texto y registra la respuesta. La selección genera un evento independiente. Versiones anteriores de SDL admiten comandos de menú de texto sin anunciar los diseños modernos. [Documentación oficial de SDL para iOS](https://smartdevicelink.com/en/guides/iOS/)
 
-## Pantalla de conducción simulada (ECO-004)
+## Pantalla de conducción y audio (ECO-005)
 
-La vista **Conducción simulada** del iPhone permite iniciar, pausar y reiniciar una ruta determinista con giros a derecha e izquierda, un tramo recto y llegada. La distancia cambia cada dos segundos mientras corre la prueba. La pista, el artista y el estado de reproducción pertenecen a otra simulación. **Anterior**, **Siguiente** y **Reproducir/Pausar** solo actúan sobre esos datos de prueba.
+La ruta sigue siendo simulada. Con los cuatro campos verificados, la pantalla muestra distancia y maniobra, calle, pista y artista. **SIM** identifica la navegación simulada. **Demo** en la pista identifica los medios de prueba. Con menos campos, el presentador conserva ambas secciones juntas cuando hay espacio. El límite inicial de 18 caracteres por renglón se puede ajustar entre 16 y 30 en el iPhone. Se aplica también el límite del campo anunciado por SYNC. La proyección real de caracteres depende del ancho de los glifos y del recorte de la unidad.
 
-En SYNC se usa la plantilla predeterminada de EcoSync. Se envía un `Show` con campos `mainField1...4` anunciados y en el orden disponible. Con cuatro campos se separan maniobra, calle e instrucción, pista y artista/estado. Con dos o tres campos se compactan ambas secciones. Con un solo campo se reserva espacio para las dos secciones si caben. Cuando falta espacio, la distancia y el título tienen prioridad sobre los detalles. Si el espacio es insuficiente para mostrar ambas secciones, el iPhone lo indica y se omite el envío. Las señales de dirección son glifos de texto reservados para campos UTF-8 anunciados. Su apariencia en el Ford sigue pendiente. [Capacidades de pantalla SDL](https://smartdevicelink.com/en/guides/core/integrating-your-hmi/developing-the-hmi-ui/)
+La bitácora registra la versión RPC, los campos, sus dimensiones, los límites usados, las plantillas, las capacidades gráficas, los botones y los RPC de navegación permitidos por la política actual. ECO-004 usa datos de pantalla de `RegisterAppInterface` en unidades antiguas y el reporte `DISPLAYS` de SDL cuando está disponible. El presentador exige HMI `FULL` y permiso para `Show`. Lee el contexto de `OnHMIStatus` para la ventana principal. En SDL iOS 7.6.1, la propiedad pública `SDLManager.systemContext` no refleja el estado que guarda el gestor interno. Un contexto explícito distinto de `MAIN` o una restricción de distracción activa bloquea el envío. Si la unidad con RPC 4.2 omite el contexto, se permite el texto de prueba solo con `DD_OFF` explícito y sin un último contexto bloqueante. La ausencia se registra como tal. Envía como máximo una solicitud cada dos segundos, descarta duplicados y conserva el estado más reciente al reconectar. La bitácora registra el contexto recibido, los motivos por los que se retuvo `Show`, el primer envío al SDK y su primera aceptación o los rechazos. Un rechazo pausa los envíos hasta que cambie el contexto, el permiso o la sesión.
 
-La bitácora registra la versión RPC, los campos, sus dimensiones, los límites usados, las plantillas, las capacidades gráficas, los botones y los RPC de navegación permitidos por la política actual. ECO-004 usa datos de pantalla de `RegisterAppInterface` en unidades antiguas y el reporte `DISPLAYS` de SDL cuando está disponible. El presentador solo envía texto con HMI `FULL`, contexto `MAIN` y permiso para `Show`. Envía como máximo una solicitud cada dos segundos, descarta duplicados y conserva el estado más reciente al reconectar. La primera aceptación y los rechazos quedan en la bitácora. Un rechazo pausa los envíos hasta que cambie el contexto, el permiso o la sesión.
+### Registro SDL y Música
 
-### Audio y controles
-
-- **Simulación de ECO-004.** Los proveedores no reproducen sonido. EcoSync no activa una sesión de audio, solicita una fuente ni se anuncia como app SDL de medios. Registra las transiciones de HMI y audio que entrega el SDK.
-- **Reproducción propia.** Una futura función con audio de EcoSync podría publicar sus metadatos mediante `MPNowPlayingInfoCenter` y manejar comandos propios con `MPRemoteCommandCenter`. [Apple Media Player](https://developer.apple.com/documentation/mediaplayer/mpnowplayinginfocenter)
-- **Apple Music.** MusicKit ofrece `ApplicationMusicPlayer` para reproducción de la app y `SystemMusicPlayer` para interactuar con Música. Su uso requiere revisar la autorización de MusicKit y los requisitos de biblioteca o catálogo. Esta versión no solicita acceso a Música. [Apple MusicKit](https://developer.apple.com/documentation/musickit/systemmusicplayer), [autorización de Música](https://developer.apple.com/documentation/musickit/musicauthorization)
-- **Otras aplicaciones.** ECO-004 no tiene acceso a metadatos globales o controles privados de Spotify, YouTube Music u otras apps. La coexistencia con su audio por USB o Bluetooth queda pendiente de prueba física.
-- **Controles Ford.** SDL reserva Play/Pause y Seek a apps de medios. OK puede estar disponible para otros tipos de app. El enum público de botones SDL 7.6.1 no publica un botón Back genérico. EcoSync no se suscribe a los botones del Ford. Registra `OnButtonPress` y `OnButtonEvent` si el SDK los entrega, además de la selección del menú SDL existente. [Botones SDL y requisitos](https://2406.smartdevicelink.com/en/guides/iOS/displaying-a-user-interface/template-subscription-buttons/)
+- **Sin medios** conserva el registro previo (`DEFAULT`, `isMediaApp=false`). **MEDIA · diagnóstico** requiere elegir **Apple Music** y conceder acceso desde la sección **Conducción simulada**. El SDK deriva `isMediaApp=true` del tipo `MEDIA`. Para comparar perfiles, pulsa **Desconectar**, espera a que termine el cierre, cambia el perfil y vuelve a conectar. El modo TCP sigue usando el perfil sin medios. [Guía de medios SDL](https://smartdevicelink.com/en/guides/iOS/displaying-a-user-interface/template-subscription-buttons/)
+- **Apple Music** usa `MusicAuthorization` y `SystemMusicPlayer`. Lee pista, artista y estado de la cola nativa y observa cambios de cola y reproducción, incluidos los que comunica Música tras un cambio externo. **Reproducir/Pausar**, **Anterior** y **Siguiente** actúan sobre la cola existente. Si MusicKit no ofrece una entrada, el proveedor consulta `MPMusicPlayerController.systemMusicPlayer`, que también emite notificaciones de pista y estado. Siri y Apple Watch quedan por probar con el teléfono real. Los controles se deshabilitan cuando falta permiso o una pista. [SystemMusicPlayer](https://developer.apple.com/documentation/musickit/systemmusicplayer), [Media Player](https://developer.apple.com/documentation/mediaplayer/mpmusicplayercontroller/systemmusicplayer)
+- El uso de Música exige permiso del usuario en iOS. Apple documenta MusicKit como servicio del App ID para su muestra de integración. Si Música no concede acceso o no entrega datos, verifica el permiso del usuario y el servicio MusicKit del identificador en Apple Developer. El proyecto declara `NSAppleMusicUsageDescription` y solicita acceso desde la interfaz. **Medios de prueba** sigue disponible con el perfil sin medios. [Autorización de Música](https://developer.apple.com/documentation/musickit/musicauthorization), [servicio MusicKit para un App ID](https://developer.apple.com/help/account/services/musickit)
+- El registro `MEDIA`, la pista visible, **Ruta de audio iOS**, el estado de audio SDL y la fuente seleccionada en SYNC son observaciones distintas. EcoSync solo observa los tipos de salida de su sesión de iOS y no la activa. El audio de `SystemMusicPlayer` pertenece a Música. Sigue pendiente verificar si Ford muestra EcoSync como fuente y si alguna combinación mantiene HMI `FULL` durante la reproducción. [Ruta de audio de iOS](https://developer.apple.com/documentation/avfaudio/avaudiosession/currentroute)
+- EcoSync conserva el manejo nativo de botones del Ford. El SDK informa los eventos que recibe. La integración cubre Música, con los datos de terceros fuera de alcance.
 
 ### GPS real
 
@@ -100,14 +99,20 @@ El descubrimiento solo hace lecturas. **Transporte conectado** se muestra si el 
 
 ## Siguiente prueba con el Ford
 
-### Pantalla ECO-004 y coexistencia de audio
+### Comparar perfiles y audio con el vehículo estacionado
 
-1. Estaciona el EcoSport, aplica el freno de estacionamiento y verifica SYNC **2.3.18095**. Inicia música real en el iPhone 18 Pro por USB antes de abrir EcoSync y anota la fuente y la pista iniciales.
-2. Con EcoSync en primer plano, conecta con **Ford SYNC físico** y el ID permitido para el ensayo. Abre EcoSync desde **Aplicaciones móviles**. Revisa si la música real continúa, si cambia la fuente, qué HMI y estado de audio aparecen, y si la bitácora registra aceptación de `Show` o un código de rechazo.
-3. Pulsa **Iniciar ruta** en el iPhone mientras el vehículo sigue estacionado. Comprueba que SYNC muestra la navegación y la pista simuladas juntas. Observa al menos un cambio de maniobra y usa **Siguiente** y **Anterior** en el iPhone. Comprueba que cada cambio conserva la otra sección. Revisa distancia, legibilidad, truncamiento y glifos de dirección.
-4. Prueba Play/Pause, pista siguiente/anterior, OK giratorio y Atrás del Ford. Registra qué hace cada control, si se modifica la música real y qué eventos SDL aparecen. Repite la prueba de coexistencia con música por Bluetooth si la configuración del Ford admite esa combinación. Anota por separado medio de conexión SDL y fuente de audio.
-5. Sal de EcoSync en SYNC y vuelve. Después desconecta y reconecta el cable. Comprueba que, tras un nuevo registro y al volver a la pantalla principal de EcoSync, aparece el estado más reciente. Para compartir el resultado basta una captura del texto y los eventos relevantes sin datos personales.
+1. Estaciona el EcoSport, aplica el freno y verifica SYNC **2.3.18095**. Empieza con Bluetooth desactivado en el iPhone y conecta un cable de datos al puerto multimedia USB. En **Conducción simulada**, elige **Apple Music** y concede acceso.
+2. En **Ford SYNC físico**, prueba **Sin medios**. Inicia una canción desde Música antes de abrir EcoSync en SYNC. Anota la fuente elegida por Ford, si el audio sigue sonando, HMI, contexto, estado de audio SDL y la ruta que informa iOS. Pausa la canción y vuelve a iniciar la reproducción desde el iPhone con EcoSync abierto en SYNC. Cambia de pista desde Música, Siri y Apple Watch si están disponibles y comprueba que permanece la sección de navegación.
+3. Pulsa **Desconectar** y espera a que termine el cierre. Selecciona **MEDIA · diagnóstico**, vuelve a conectar y repite ambas secuencias. Busca EcoSync entre las fuentes de audio de Ford. Si aparece, selecciónala y registra si se oye Música, si cambia la ruta, qué estado de audio informa SDL y si la pantalla conserva HMI `FULL`. Un registro aceptado no demuestra que el audio haya cambiado de fuente.
+4. Habilita Bluetooth con el cable USB conectado y repite los perfiles **Sin medios** y **MEDIA**. Selecciona **Audio Bluetooth** en el Ford como prueba separada y registra si cae a `BACKGROUND` mientras el registro sigue activo.
+5. En cada caso, inicia la ruta simulada. Ajusta **Máximo por renglón** desde 18 si SYNC recorta texto. Registra el resultado de `Show` y comprueba que la pista y la ruta vuelven tras una reconexión.
 
+| Cable y Bluetooth | Registro | Reproducción antes y después de abrir EcoSync | EcoSync como fuente |
+| --- | --- | --- | --- |
+| Solo USB | Sin medios | Pendiente | Anotar si aparece |
+| Solo USB | MEDIA | Pendiente | Seleccionar si aparece |
+| USB + Bluetooth | Sin medios | Pendiente | Anotar si aparece |
+| USB + Bluetooth | MEDIA | Pendiente | Seleccionar si aparece |
 
 ### Descubrimiento por USB y Bluetooth
 
@@ -139,6 +144,7 @@ Apple delega al fabricante del accesorio MFi la autorización de aplicaciones de
 
 ### Simulator y emulador
 
+- [x] ECO-005: 41 pruebas en iPhone 17 Simulator, incluidas la selección de perfil, el límite de texto y los cambios de pista simulados por el cliente de prueba.
 - [x] ECO-004: compilación y 32 pruebas en iPhone 17 Simulator con iOS 26.4.
 - [x] Alcance de uso personal: compilación y 23 pruebas en iPhone 17 Simulator con iOS 26.4, incluidas las regresiones de descubrimiento y el rechazo del ID de desarrollo simulado.
 - [x] Con el SDK real y un servidor local temporal de prueba del protocolo SDL se verificaron dos registros TCP, capacidades de prueba, aceptación y selección del menú, desconexión y nuevo registro. También se comprobó el manejo de un puerto TCP cerrado.
@@ -147,14 +153,15 @@ Apple delega al fabricante del accesorio MFi la autorización de aplicaciones de
 
 ### iPhone y vehículo
 
+- [x] ECO-005: compilación firmada, instalación, apertura y 40 pruebas en el iPhone 18 Pro. La consulta de MusicKit sin mostrar el diálogo de permiso pasó. iOS registró `ICError -7013` al consultar su almacén de cuentas. La reproducción autorizada real sigue pendiente.
 - [x] ECO-004: compilación firmada, instalación, apertura y 31 pruebas en el iPhone 18 Pro con iOS 27.2.1.
 - [x] Alcance de uso personal: compilación firmada, instalación local y apertura de EcoSync en el iPhone 18 Pro con iOS 27.2.1. Pasaron las 22 pruebas aplicables, incluida una consulta real a ExternalAccessory.
 - [x] ECO-002 (histórico): compilación firmada y 21 pruebas en el iPhone 17 con iOS 27.2.1.
 - [ ] Visibilidad y protocolos de la unidad original observados en **Accesorios detectados** con Bluetooth y USB.
 - [ ] Transporte iAP abierto con la unidad original.
 - [x] Registro con la unidad original y menú **EcoSync — Conectado**, confirmados por el propietario antes de ECO-004.
-- [ ] ECO-004: pantalla simultánea y cambios de datos visibles en la unidad original.
-- [ ] ECO-004: coexistencia del audio real, botones del Ford y restauración de la pantalla en el vehículo.
+- [x] ECO-004: cuatro campos y cambios simultáneos visibles en la unidad original con RPC 4.2, según el propietario.
+- [ ] ECO-005: autorización y metadatos de Música en el teléfono, eventos de Siri y Apple Watch, registro MEDIA, selección de fuente y coexistencia de audio en el Ford.
 - [ ] Capacidades anunciadas capturadas, menú seleccionado si se admite, desconexión y nuevo registro comprobados.
 
-La bitácora se mantiene en memoria durante la ejecución. Para un ensayo físico, guarda capturas de la etapa alcanzada, el código SDL y las capacidades anunciadas. La sesión SDL inicial fue confirmada por el propietario. La pantalla de conducción y la coexistencia de audio en el Ford siguen pendientes.
+La bitácora se mantiene en memoria durante la ejecución. Para un ensayo físico, guarda capturas de la etapa alcanzada, el código SDL y las capacidades anunciadas. El propietario confirmó la sesión SDL y la pantalla ECO-004. La coexistencia de audio con ECO-005 sigue pendiente.

@@ -5,6 +5,7 @@ struct DiagnosticsView: View {
   @ObservedObject var connection: ConnectionService
   @ObservedObject var discovery: AccessoryDiscoveryService
   @State private var mode = ConnectionMode.emulator
+  @State private var profile = SDLRegistrationProfile.standard
   @State private var host = "127.0.0.1"
   @State private var port = "12345"
   @State private var appID = ConnectionConfiguration.developmentAppID
@@ -32,6 +33,15 @@ struct DiagnosticsView: View {
               .keyboardType(.numberPad)
               .disabled(connection.isActive || connection.isClosing)
           case .vehicle:
+            Picker("Registro en SYNC", selection: $profile) {
+              ForEach(SDLRegistrationProfile.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .disabled(connection.isActive || connection.isClosing)
+            if profile == .media {
+              Text("Selecciona y autoriza Apple Music en Conducción simulada. Para cambiar el registro, desconecta y vuelve a conectar.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            }
             TextField("ID de aplicación SDL", text: $appID)
               .textInputAutocapitalization(.never)
               .autocorrectionDisabled()
@@ -48,19 +58,24 @@ struct DiagnosticsView: View {
             Button("Desconectar", role: .destructive) { connection.disconnect() }
           } else {
             Button(connection.isClosing ? "Cerrando sesión…" : "Conectar") {
-              connection.connect(mode: mode, host: host, port: port, appID: appID)
+              connection.connect(mode: mode, host: host, port: port, appID: appID, profile: profile)
             }
             .disabled(connection.isClosing)
           }
         }
 
-        DrivingPreview(presenter: connection.driving)
+        DrivingPreview(
+          presenter: connection.driving,
+          mediaSourceLocked: (connection.isActive || connection.isClosing) && connection.registrationProfile == .media
+        )
 
         Section("Diagnóstico") {
           LabeledContent("Modo de la prueba", value: connection.mode?.rawValue ?? mode.rawValue)
           LabeledContent("Estado", value: connection.state.rawValue)
           LabeledContent("Transporte", value: (connection.mode ?? mode).transport)
           LabeledContent("Registro SDL", value: connection.registration.rawValue)
+          LabeledContent("Perfil SDL", value: connection.registrationProfile.rawValue)
+          LabeledContent("Ruta de audio iOS", value: connection.iosAudioRoute)
           LabeledContent("Último error", value: connection.lastError ?? "Ninguno")
         }
         Section("Capacidades del sistema") {
@@ -90,6 +105,7 @@ struct DiagnosticsView: View {
       .onChange(of: scenePhase, initial: true) { _, phase in
         if phase == .active {
           discovery.activate(onEvent: connection.recordAccessoryEvent)
+          connection.observeAudioRoute()
         }
       }
     }

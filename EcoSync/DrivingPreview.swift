@@ -2,6 +2,8 @@ import SwiftUI
 
 struct DrivingPreview: View {
   @ObservedObject var presenter: DrivingScreenPresenter
+  let mediaSourceLocked: Bool
+  @State private var requesting = false
 
   var body: some View {
     Section("Conducción simulada") {
@@ -26,9 +28,32 @@ struct DrivingPreview: View {
       }
       .buttonStyle(.borderless)
 
-      LabeledContent("Pista de prueba", value: presenter.media.title ?? "Sin pista")
+      Picker("Datos de medios", selection: Binding(
+        get: { presenter.mediaSource }, set: presenter.selectMedia
+      )) {
+        ForEach(DrivingMediaSource.allCases) { Text($0.rawValue).tag($0) }
+      }
+      .disabled(mediaSourceLocked || requesting)
+      if presenter.mediaSource == .appleMusic {
+        LabeledContent("Acceso a Música", value: presenter.musicAccess.rawValue)
+        if presenter.musicAccess == .notDetermined {
+          Button("Autorizar Apple Music") {
+            requesting = true
+            Task {
+              await presenter.requestMusicAccess()
+              requesting = false
+            }
+          }
+          .disabled(requesting)
+        }
+        if let message = presenter.musicMessage { Text(message).font(.footnote) }
+        Text("La pista y los controles corresponden a Música. La ruta de audio se informa por separado.")
+          .font(.footnote)
+          .foregroundStyle(.secondary)
+      }
+      LabeledContent("Pista", value: presenter.media.title ?? "Sin pista")
       LabeledContent("Artista", value: presenter.media.artist ?? "Sin artista")
-      LabeledContent("Estado simulado", value: presenter.media.playback?.rawValue ?? "Sin estado")
+      LabeledContent("Estado de reproducción", value: presenter.media.playback?.rawValue ?? "Sin estado")
       HStack {
         Button("Anterior", action: presenter.previousTrack)
         Spacer()
@@ -38,6 +63,12 @@ struct DrivingPreview: View {
       }
       .buttonStyle(.borderless)
 
+      .disabled(presenter.mediaSource == .appleMusic
+        && (!presenter.hasAuthorizedMusic || presenter.media.title == nil))
+
+      Stepper(value: Binding(get: { presenter.lineLimit }, set: presenter.setLineLimit), in: 16...30) {
+        Text("Máximo por renglón: \(presenter.lineLimit)")
+      }
       LabeledContent("Salida a SYNC", value: presenter.outputStatus)
       if let preview = presenter.preview {
         VStack(alignment: .leading, spacing: 6) {
@@ -48,7 +79,7 @@ struct DrivingPreview: View {
         }
         .accessibilityElement(children: .combine)
       }
-      Text("Ruta y música de demostración. Haz la prueba con el vehículo estacionado.")
+      Text("La ruta es simulada. Haz la prueba con el vehículo estacionado.")
         .font(.footnote)
         .foregroundStyle(.secondary)
     }

@@ -115,12 +115,38 @@ final class ConnectionServiceTests: XCTestCase {
     XCTAssertTrue(session.didStop)
   }
 
+  func testChangingToMediaRequiresAuthorizationAndCloseCompletion() {
+    let client = MusicPlaybackStub(access: .authorized)
+    let original = TestSession()
+    let replacement = TestSession()
+    let service = ConnectionService(supportsAccessory: true, appleMusicClient: client) {
+      original.didStop ? replacement : original
+    }
+    service.connect(mode: .vehicle, host: "", port: "", appID: "1234", profile: .media)
+    XCTAssertEqual(original.startCount, 0)
+    XCTAssertEqual(service.state, .blocked)
+
+    service.driving.selectMedia(.appleMusic)
+    service.connect(mode: .vehicle, host: "", port: "", appID: "1234")
+    XCTAssertEqual(original.configuration?.profile, .standard)
+    original.register()
+    service.disconnect()
+    service.connect(mode: .vehicle, host: "", port: "", appID: "1234", profile: .media)
+    XCTAssertEqual(replacement.startCount, 0)
+
+    original.finishStopping()
+    service.connect(mode: .vehicle, host: "", port: "", appID: "1234", profile: .media)
+    XCTAssertEqual(replacement.configuration?.profile, .media)
+    XCTAssertEqual(service.registrationProfile, .media)
+    XCTAssertEqual(service.registration, .idle)
+  }
+
   func testDevelopmentIDUsesPhysicalTransportAndPreservesRejection() {
     let session = TestSession()
     let service = ConnectionService(supportsAccessory: true) { session }
     service.connect(mode: .vehicle, host: "", port: "", appID: ConnectionConfiguration.developmentAppID)
 
-    guard case .vehicle(let identifier)? = session.configuration else {
+    guard case .vehicle(let identifier, _)? = session.configuration else {
       return XCTFail("Expected a physical SDL session")
     }
     XCTAssertEqual(identifier, "1234")
@@ -139,7 +165,7 @@ final class ConnectionServiceTests: XCTestCase {
     let appID = "private-test-id"
     service.connect(mode: .vehicle, host: "127.0.0.1", port: "12345", appID: "  \(appID)  ")
 
-    guard case .vehicle(let identifier)? = session.configuration else {
+    guard case .vehicle(let identifier, _)? = session.configuration else {
       return XCTFail("Expected a physical SDL session")
     }
     XCTAssertEqual(identifier, appID)
