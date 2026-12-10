@@ -1,14 +1,16 @@
 # AGENTS.md — EcoSync
 
 ## Mission
-EcoSync is an experimental, read-only-first iOS companion application for a factory Ford EcoSport 2018 Impulse head unit. The first milestone is to establish whether a native iPhone application can register with the actual unit using Ford AppLink / SmartDeviceLink (SDL). Do not claim real-vehicle connectivity until it has been demonstrated on the user's hardware.
+EcoSync is an experimental, read-only-first iOS companion application for private, personal use with a factory Ford EcoSport 2018 Impulse head unit. The owner verified the initial Ford AppLink / SmartDeviceLink (SDL) connection with the factory unit. The current milestone adds a unified text screen using simulated navigation and media. Record which features have been demonstrated on the owner's hardware.
+
+EcoSync is installed locally with development signing. App Store publication, TestFlight, commercial distribution, and monetization are outside the project scope.
 
 ## Known hardware (user-verified, December 2026)
 - Vehicle: Ford EcoSport Impulse 2018, 1.5 L three-cylinder Dragon, manual transmission.
 - Original radio reports **SYNC 3 version 2.3.18095**.
 - Small **non-touchscreen** display with physical buttons and rotary OK control, plus USB ports and Bluetooth.
-- iPhone 17 can play and browse music through the radio over USB and Bluetooth.
-- SYNC's Mobile Apps screen currently reports no additional applications found.
+- Target physical device: **iPhone 18 Pro**. Previous audio playback and browsing over USB and Bluetooth were observed on an iPhone 17.
+- The owner verified EcoSync in the native SYNC Mobile Apps menu using SDL iOS SDK **7.6.1** and development ID `1234`. The head unit displayed **EcoSync — Conectado**. The unified driving screen and audio coexistence remain pending a parked-vehicle test.
 - Music playback and USB connectivity are **not** proof that SDL registration works.
 - No CarPlay, graphics projection, arbitrary head-unit UI, vehicle data access or application approval has been verified.
 
@@ -17,7 +19,7 @@ EcoSync is an experimental, read-only-first iOS companion application for a fact
 2. Do not invent Apple entitlements, Ford app approvals, protocol compatibility, SDK methods, head-unit capabilities or test results. Look up exact APIs from the locally available SDK and official documentation.
 3. Preserve the OEM head unit and vehicle configuration. **No ECU/APIM flashing, CAN injection, diagnostic writes, module coding, hidden-menu changes, jailbreak, or firmware alterations** as part of this project.
 4. Do not attempt to bypass Apple MFi / iAP, code signing, accessory protocol permissions, Ford authorization, or AppLink review requirements.
-5. First develop a safe observable proof of connection; navigation, music integration and OBD2 diagnostics are future phases, not MVP acceptance criteria.
+5. Keep driving guidance and media explicitly simulated in ECO-004. Reserve real GPS routing, audio playback integration, and OBD2 diagnostics for separate milestones.
 6. Avoid collecting or publishing VIN, device identifiers, location, health, contacts or raw diagnostic logs. Mask sensitive information in samples and screenshots.
 7. Use a real physical iPhone for iAP/USB validation. A simulator/emulator success must never be described as actual Ford hardware validation.
 8. Keep changes focused, reversible and testable. Prefer the smallest feature that disproves an assumption early.
@@ -25,9 +27,11 @@ EcoSync is an experimental, read-only-first iOS companion application for a fact
 ## Stack & architecture
 - Native **Swift** and **SwiftUI** for the iOS diagnostic/status UI.
 - SmartDeviceLink iOS SDK for SDL integration; use an existing downloaded SDK if accessible, otherwise use an officially supported versioned dependency and pin it. Do not vendor a full SDK into this repository without a concrete reason.
+- Prefill physical SDL mode with the editable unofficial development ID `1234`. Pass the selected ID through the normal SDK flow and report the actual registration result. Manufacturer and platform requirements still apply.
 - Use Apple ExternalAccessory only where documented and authorized; configure required Info.plist protocol strings from verified SDK/official guidance, not guesses.
 - Keep SDL transport/session handling behind an abstraction; SwiftUI views must not directly control connection lifecycle.
 - Prefer a lean structure: App entry point, Connection/SDL service, observable state, diagnostics/logging and tests. Do not introduce backends, accounts, analytics, cloud services, OBD2 packages or paid dependencies for milestone 1.
+- Inject navigation and now-playing providers into the driving screen presenter. Use the head unit’s negotiated text fields, current template, and SDL permissions. Keep both sections on one screen, throttle updates, and preserve native Ford audio and button handling.
 - Dependency injection for mock/fake transports; cancellation and reconnect states must be explicit.
 - Minimum iOS version and Xcode/Swift versions should be selected based on the installed tooling and SDK compatibility, then recorded in README.
 
@@ -38,14 +42,14 @@ EcoSync is an experimental, read-only-first iOS companion application for a fact
 - Use structured, privacy-preserving diagnostics with timestamps, transport, connection/registration state and actionable error descriptions. No secrets in logs.
 - Prefer built-in frameworks and maintainable code over speculative abstractions. No placeholder SDK calls that cannot compile.
 
-## Milestone 1: SDL connectivity feasibility
+## Milestone 1: SDL connectivity feasibility (completed by owner test)
 1. Inspect this repository, local toolchain and the downloaded SDK. Report exact SDK revision/version and relevant build constraints.
 2. Research and document official SDL iOS SDK integration, transport options, emulator setup and the Ford iAP/USB requirements, with source links.
 3. Produce a minimal buildable iOS app labeled **EcoSync**, showing a connection state and a bounded debug event history.
 4. Implement an **emulator/TCP development mode** separately from **real-car iAP/USB mode**. Do not silently fall back from iAP to TCP and claim hardware connectivity.
 5. If an SDL core registers the app, display actual negotiated capabilities and application/session state. Only attempt a minimal safe text/menu interaction when that core confirms support.
 6. Make the user-visible diagnostic states accurate: idle, looking for accessory, transport connected, registering, registered, disconnected, blocked/error. Distinguish accessory detection from successful SDL registration.
-7. Document a safe, parked-vehicle test procedure for iPhone 17 + OEM SYNC 3 2.3.18095, including same-device pairing/USB checks and app running in foreground.
+7. Document a safe, parked-vehicle test procedure for iPhone 18 Pro + OEM SYNC 3 2.3.18095, including same-device pairing/USB checks and app running in foreground.
 8. If a transport, entitlement, approval or SDK API prevents the real-vehicle test, explain the exact blocker and available compliant paths. Do not fabricate a workaround.
 
 ## Validation & delivery

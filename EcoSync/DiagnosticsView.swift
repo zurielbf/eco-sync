@@ -7,7 +7,7 @@ struct DiagnosticsView: View {
   @State private var mode = ConnectionMode.emulator
   @State private var host = "127.0.0.1"
   @State private var port = "12345"
-  @State private var appID = ""
+  @State private var appID = ConnectionConfiguration.developmentAppID
 
   var body: some View {
     NavigationStack {
@@ -36,6 +36,9 @@ struct DiagnosticsView: View {
               .textInputAutocapitalization(.never)
               .autocorrectionDisabled()
               .disabled(connection.isActive || connection.isClosing)
+            Text("\(ConnectionConfiguration.developmentAppID) es un identificador de desarrollo no oficial. Los requisitos de autorización de Ford y iOS siguen aplicando.")
+              .font(.footnote)
+              .foregroundStyle(.secondary)
             Text("Prueba con el vehículo estacionado y EcoSync abierto en el iPhone.")
               .font(.footnote)
               .foregroundStyle(.secondary)
@@ -50,6 +53,8 @@ struct DiagnosticsView: View {
             .disabled(connection.isClosing)
           }
         }
+
+        DrivingPreview(presenter: connection.driving)
 
         Section("Diagnóstico") {
           LabeledContent("Modo de la prueba", value: connection.mode?.rawValue ?? mode.rawValue)

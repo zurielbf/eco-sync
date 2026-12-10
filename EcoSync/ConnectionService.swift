@@ -16,6 +16,8 @@ enum ConnectionMode: String, CaseIterable, Identifiable {
 }
 
 enum ConnectionConfiguration {
+  static let developmentAppID = "1234"
+
   case emulator(host: String, port: UInt16)
   case vehicle(appID: String)
 
@@ -71,8 +73,13 @@ enum SessionEvent {
 
 @MainActor
 protocol SDLSession: AnyObject {
+  func bindDrivingScreen(_ presenter: DrivingScreenPresenter)
   func start(configuration: ConnectionConfiguration, onEvent: @escaping (SessionEvent) -> Void)
   func stop(completion: @escaping () -> Void)
+}
+
+extension SDLSession {
+  func bindDrivingScreen(_ presenter: DrivingScreenPresenter) {}
 }
 
 @MainActor
@@ -85,6 +92,8 @@ final class ConnectionService: ObservableObject {
   @Published private(set) var events: [ConnectionEvent] = []
   @Published private(set) var isActive = false
   @Published private(set) var isClosing = false
+
+  let driving = DrivingScreenPresenter()
 
   private let makeSession: () -> any SDLSession
   private let timeout: Duration
@@ -165,6 +174,7 @@ final class ConnectionService: ObservableObject {
     let waiting: ConnectionState = configuration.mode == .vehicle ? .waitingForAccessory : .waitingForEmulator
     transition(waiting, "Inició la prueba por \(configuration.mode.transport).")
     scheduleTimeout(for: id)
+    session.bindDrivingScreen(driving)
     session.start(configuration: configuration) { [weak self] event in
       guard let self, self.sessionID == id else { return }
       self.receive(event, sessionID: id)

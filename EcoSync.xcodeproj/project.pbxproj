@@ -7,6 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		F16177D84BD0454D9FC9E6C2 /* DrivingScreenTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF464469F3CB496383CF8CDB /* DrivingScreenTests.swift */; };
+		4C6904E0E2CE42F7A44FB5BB /* DrivingPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B94E3BD497F4DEAB5C67288 /* DrivingPreview.swift */; };
+		0E40B388696441C89AC307D8 /* DrivingScreenPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A977AD476CF3490699B563C1 /* DrivingScreenPresenter.swift */; };
+		DB69B84FA698444AB2CE1A73 /* DrivingData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7FE939E7FA644FCC84835779 /* DrivingData.swift */; };
 		51A125A6C01340BAB73D6D03 /* AccessoryDiscoveryServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51A125A6C01340BAB73D6D04 /* AccessoryDiscoveryServiceTests.swift */; };
 		51A125A6C01340BAB73D6D01 /* AccessoryDiscoveryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51A125A6C01340BAB73D6D02 /* AccessoryDiscoveryService.swift */; };
 		2C9121D4F493CBADF3F8761E /* SmartDeviceLinkSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA5C1A76F3125BB2E897233C /* SmartDeviceLinkSession.swift */; };
@@ -45,6 +49,10 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		BF464469F3CB496383CF8CDB /* DrivingScreenTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DrivingScreenTests.swift; sourceTree = "<group>"; };
+		2B94E3BD497F4DEAB5C67288 /* DrivingPreview.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DrivingPreview.swift; sourceTree = "<group>"; };
+		A977AD476CF3490699B563C1 /* DrivingScreenPresenter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DrivingScreenPresenter.swift; sourceTree = "<group>"; };
+		7FE939E7FA644FCC84835779 /* DrivingData.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DrivingData.swift; sourceTree = "<group>"; };
 		51A125A6C01340BAB73D6D04 /* AccessoryDiscoveryServiceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AccessoryDiscoveryServiceTests.swift; sourceTree = "<group>"; };
 		51A125A6C01340BAB73D6D02 /* AccessoryDiscoveryService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AccessoryDiscoveryService.swift; sourceTree = "<group>"; };
 		1746C55F7F7FBE77315C3F72 /* DiagnosticsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DiagnosticsView.swift; sourceTree = "<group>"; };
@@ -112,6 +120,7 @@
 			isa = PBXGroup;
 			children = (
 				51A125A6C01340BAB73D6D04 /* AccessoryDiscoveryServiceTests.swift */,
+				BF464469F3CB496383CF8CDB /* DrivingScreenTests.swift */,
 				75DE34AEA4A7A7E44BE1D698 /* ConnectionServiceTests.swift */,
 			);
 			name = EcoSyncTests;
@@ -131,6 +140,9 @@
 			children = (
 				51A125A6C01340BAB73D6D02 /* AccessoryDiscoveryService.swift */,
 				2C15821F55198740143D957F /* ConnectionService.swift */,
+				7FE939E7FA644FCC84835779 /* DrivingData.swift */,
+				A977AD476CF3490699B563C1 /* DrivingScreenPresenter.swift */,
+				2B94E3BD497F4DEAB5C67288 /* DrivingPreview.swift */,
 				1746C55F7F7FBE77315C3F72 /* DiagnosticsView.swift */,
 				90F947D7D24A8D6F331AD373 /* EcoSyncApp.swift */,
 				BA5C1A76F3125BB2E897233C /* SmartDeviceLinkSession.swift */,
@@ -242,6 +254,9 @@
 			files = (
 				51A125A6C01340BAB73D6D01 /* AccessoryDiscoveryService.swift in Sources */,
 				872FCCF7AC4565D24518C8F7 /* ConnectionService.swift in Sources */,
+				DB69B84FA698444AB2CE1A73 /* DrivingData.swift in Sources */,
+				0E40B388696441C89AC307D8 /* DrivingScreenPresenter.swift in Sources */,
+				4C6904E0E2CE42F7A44FB5BB /* DrivingPreview.swift in Sources */,
 				8051C9333755C51CE939770B /* DiagnosticsView.swift in Sources */,
 				DAA178D251503D54F3056FBA /* EcoSyncApp.swift in Sources */,
 				2C9121D4F493CBADF3F8761E /* SmartDeviceLinkSession.swift in Sources */,
@@ -253,6 +268,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				51A125A6C01340BAB73D6D03 /* AccessoryDiscoveryServiceTests.swift in Sources */,
+				F16177D84BD0454D9FC9E6C2 /* DrivingScreenTests.swift in Sources */,
 				7F666F9CAF1645E984BEFB6F /* ConnectionServiceTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

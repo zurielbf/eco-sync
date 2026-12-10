@@ -115,11 +115,34 @@ final class ConnectionServiceTests: XCTestCase {
     XCTAssertTrue(session.didStop)
   }
 
+  func testDevelopmentIDUsesPhysicalTransportAndPreservesRejection() {
+    let session = TestSession()
+    let service = ConnectionService(supportsAccessory: true) { session }
+    service.connect(mode: .vehicle, host: "", port: "", appID: ConnectionConfiguration.developmentAppID)
+
+    guard case .vehicle(let identifier)? = session.configuration else {
+      return XCTFail("Expected a physical SDL session")
+    }
+    XCTAssertEqual(identifier, "1234")
+    session.emit(.transportConnected)
+    session.emit(.registering)
+    session.emit(.registrationRejected("DISALLOWED"))
+
+    XCTAssertEqual(service.state, .blocked)
+    XCTAssertEqual(service.registration, .rejected)
+    XCTAssertEqual(service.lastError, "RegisterAppInterface rechazó a EcoSync (DISALLOWED).")
+  }
+
   func testAccessoryTimeoutPreservesModeAndDoesNotLogTheAppID() async {
     let session = TestSession()
     let service = ConnectionService(timeout: .zero, supportsAccessory: true) { session }
     let appID = "private-test-id"
-    service.connect(mode: .vehicle, host: "127.0.0.1", port: "12345", appID: appID)
+    service.connect(mode: .vehicle, host: "127.0.0.1", port: "12345", appID: "  \(appID)  ")
+
+    guard case .vehicle(let identifier)? = session.configuration else {
+      return XCTFail("Expected a physical SDL session")
+    }
+    XCTAssertEqual(identifier, appID)
 
     XCTAssertEqual(service.mode, .vehicle)
     XCTAssertEqual(service.state, .waitingForAccessory)
@@ -188,8 +211,10 @@ private final class TestSession: SDLSession {
   private var onStop: (() -> Void)?
   private(set) var didStop = false
   private(set) var startCount = 0
+  private(set) var configuration: ConnectionConfiguration?
 
   func start(configuration: ConnectionConfiguration, onEvent: @escaping (SessionEvent) -> Void) {
+    self.configuration = configuration
     self.onEvent = onEvent
     startCount += 1
   }

@@ -15,14 +15,23 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
   private var transportGeneration = 0
   private var systemSoftwareVersion: String?
   private var reportedCapabilities: [DiagnosticField] = []
+  private weak var driving: DrivingScreenPresenter?
+  private var modernDisplayReported = false
+  private var requestedModernDisplay = false
+  private var didApplyDrivingFrame = false
+  private var reportedDisplaySummary: [DiagnosticField] = []
   private let menuCommandID: UInt32 = 1
+
+  func bindDrivingScreen(_ presenter: DrivingScreenPresenter) {
+    driving = presenter
+  }
 
   func start(configuration: ConnectionConfiguration, onEvent: @escaping (SessionEvent) -> Void) {
     self.onEvent = onEvent
     let lifecycle: SDLLifecycleConfiguration
     switch configuration {
     case .emulator(let host, let port):
-      lifecycle = SDLLifecycleConfiguration(appName: "EcoSync", fullAppId: "1234", ipAddress: host, port: port)
+      lifecycle = SDLLifecycleConfiguration(appName: "EcoSync", fullAppId: ConnectionConfiguration.developmentAppID, ipAddress: host, port: port)
     case .vehicle(let appID):
       lifecycle = SDLLifecycleConfiguration(appName: "EcoSync", fullAppId: appID)
       reportAccessoryVisibility()
@@ -48,6 +57,7 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
   }
 
   func stop(completion: @escaping () -> Void) {
+    driving?.disconnect()
     onEvent = nil
     onStop = completion
     for observation in observations {
@@ -83,7 +93,8 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
     let names: [Notification.Name] = [
       SDLTransportDidConnect, SDLTransportDidDisconnect, SDLTransportConnectError,
       SDLRPCServiceDidConnect, SDLRPCServiceConnectionDidError,
-      SDLDidReceiveRegisterAppInterfaceResponse, .SDLDidReceiveSystemCapabilityUpdated
+      SDLDidReceiveRegisterAppInterfaceResponse, .SDLDidReceiveSystemCapabilityUpdated,
+      .SDLDidChangePermissions, .SDLDidReceiveButtonPress, .SDLDidReceiveButtonEvent
     ]
     observations = names.map { name in
       NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] notification in
@@ -107,6 +118,11 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
       onEvent?(.transportConnected)
     case SDLTransportDidDisconnect:
       lostTransport = true
+      modernDisplayReported = false
+      requestedModernDisplay = false
+      didApplyDrivingFrame = false
+      reportedDisplaySummary = []
+      driving?.disconnect()
       isReady = false
       didAttemptMenu = false
       systemSoftwareVersion = nil
@@ -134,7 +150,19 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
         onEvent?(.registrationRejected(code))
       }
     case .SDLDidReceiveSystemCapabilityUpdated:
+      let update = notification.userInfo?[SDLNotificationUserInfoObject] as? SDLOnSystemCapabilityUpdated
+      if update?.systemCapability.displayCapabilities != nil { modernDisplayReported = true }
       if isReady { refreshCapabilitiesAndMenu() }
+    case .SDLDidChangePermissions:
+      if isReady { refreshCapabilitiesAndMenu() }
+    case .SDLDidReceiveButtonPress:
+      if isReady, let press = notification.userInfo?[SDLNotificationUserInfoObject] as? SDLOnButtonPress {
+        onEvent?(.diagnostic("SDL OnButtonPress: \(press.buttonName.rawValue.rawValue) (\(press.buttonPressMode.rawValue.rawValue))."))
+      }
+    case .SDLDidReceiveButtonEvent:
+      if isReady, let event = notification.userInfo?[SDLNotificationUserInfoObject] as? SDLOnButtonEvent {
+        onEvent?(.diagnostic("SDL OnButtonEvent: \(event.buttonName.rawValue.rawValue) (\(event.buttonEventMode.rawValue.rawValue))."))
+      }
     default:
       break
     }
@@ -147,6 +175,13 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
       return
     }
     isReady = true
+    driving?.connect { [weak self] frame, completion in
+      guard let self else {
+        completion("La sesión SDL se cerró")
+        return
+      }
+      self.sendDrivingFrame(frame, completion: completion)
+    }
     onEvent?(.registrationAccepted(response.resultCode.rawValue.rawValue))
     onEvent?(.diagnostic("La sesión SDL está lista para consultar capacidades."))
     refreshCapabilitiesAndMenu()
@@ -155,6 +190,7 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
   private func refreshCapabilitiesAndMenu() {
     guard isReady, let manager else { return }
     let capabilityManager = manager.systemCapabilityManager
+    requestModernDisplayIfAllowed(manager: manager)
     let window = capabilityManager.defaultMainWindowCapability
     let displays = capabilityManager.displays?.compactMap(\.displayName) ?? []
     var fields: [DiagnosticField] = []
@@ -182,6 +218,30 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
     if let level = manager.hmiLevel {
       fields.append(.init(id: "Nivel de interfaz (HMI)", value: level.rawValue.rawValue))
     }
+    // Before DISPLAY capability updates, only trust fields actually supplied by the legacy peer.
+    let legacyDisplay = modernDisplayReported ? nil : manager.registerResponse?.displayCapabilities
+    let textFields = modernDisplayReported ? window?.textFields ?? [] : legacyDisplay?.textFields ?? []
+    let drivingFields = drivingFields(from: textFields)
+    let newDiagnostics = drivingDiagnostics(
+      manager: manager, window: window, textFields: textFields,
+      displayReported: modernDisplayReported || legacyDisplay != nil, drivingFields: drivingFields
+    )
+    fields += newDiagnostics
+    let snapshot = fields.filter { field in
+      ["Versión RPC", "Plantillas", "Campos de texto (ancho × filas)", "Límites de texto usados",
+       "Tipos de imagen", "Campos de imagen", "Gráficos dinámicos", "Pulsaciones anunciadas",
+       "Navegación nativa", "RPC de navegación permitidos ahora"].contains(field.id)
+    }
+    if snapshot != reportedDisplaySummary {
+      reportedDisplaySummary = snapshot
+      onEvent?(.diagnostic(snapshot.map { "\($0.id): \($0.value)" }.joined(separator: " · ")))
+    }
+    let display = DrivingDisplay(
+      fields: drivingFields,
+      isForeground: manager.hmiLevel == .full && manager.systemContext == .main,
+      showAllowed: manager.permissionManager.isRPCNameAllowed(.show)
+    )
+    driving?.updateDisplay(display)
     if reportedCapabilities != fields {
       reportedCapabilities = fields
       onEvent?(.capabilities(fields))
@@ -202,6 +262,114 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
     }
     didAttemptMenu = true
     addMenuEntry(using: manager)
+  }
+
+  private func requestModernDisplayIfAllowed(manager: SDLManager) {
+    let capabilities = manager.systemCapabilityManager
+    guard !modernDisplayReported, !requestedModernDisplay,
+          capabilities.hmiCapabilities?.displays?.boolValue == true,
+          manager.permissionManager.isRPCNameAllowed(.getSystemCapability) else { return }
+    requestedModernDisplay = true
+    let generation = transportGeneration
+    capabilities.updateCapabilityType(.displays) { [weak self] error, _ in
+      DispatchQueue.main.async {
+        guard let self, self.isReady, self.transportGeneration == generation, self.onEvent != nil else { return }
+        if error == nil {
+          self.modernDisplayReported = true
+          self.refreshCapabilitiesAndMenu()
+        }
+      }
+    }
+  }
+
+  private func drivingFields(from fields: [SDLTextField]) -> [DrivingTextField] {
+    let names: [SDLTextFieldName] = [.mainField1, .mainField2, .mainField3, .mainField4]
+    return names.enumerated().compactMap { index, name in
+      guard let field = fields.first(where: { $0.name == name }), field.width.intValue > 0, field.rows.intValue > 0
+      else { return nil }
+      let encoding: DrivingTextField.Encoding
+      switch field.characterSet {
+      case .utf8: encoding = .utf8
+      case .iso88591: encoding = .latin1
+      default: encoding = .ascii
+      }
+      return DrivingTextField(number: index + 1, width: min(field.width.intValue, 500), encoding: encoding)
+    }
+  }
+
+  private func drivingDiagnostics(
+    manager: SDLManager, window: SDLWindowCapability?, textFields: [SDLTextField],
+    displayReported: Bool, drivingFields: [DrivingTextField]
+  ) -> [DiagnosticField] {
+    let capabilities = manager.systemCapabilityManager
+    let permissions = manager.permissionManager
+    let fieldNames = textFields.map {
+      "\($0.name.rawValue.rawValue): \($0.width.intValue) × \($0.rows.intValue), \($0.characterSet.rawValue.rawValue)"
+    }
+    let imageTypes = displayReported ? window?.imageTypeSupported?.map { $0.rawValue.rawValue } ?? [] : []
+    let imageFields = displayReported ? window?.imageFields?.map { $0.name.rawValue.rawValue } ?? [] : []
+    let limits = drivingFields.map { "mainField\($0.number): \($0.width)" }
+    let navRPCs: [SDLRPCFunctionName] = [.sendLocation, .getWayPoints, .showConstantTBT]
+    let permitted = navRPCs.filter(permissions.isRPCNameAllowed).map { $0.rawValue.rawValue }
+    let buttons: [String] = window?.buttonCapabilities?.map {
+      let short = $0.shortPressAvailable.boolValue ? "corta" : ""
+      let long = $0.longPressAvailable.boolValue ? "larga" : ""
+      let raw = $0.upDownAvailable.boolValue ? "presión/liberación" : ""
+      return "\($0.name.rawValue.rawValue) [\([short, long, raw].filter { !$0.isEmpty }.joined(separator: ", "))]"
+    } ?? []
+    return [
+      .init(id: "Campos de texto (ancho × filas)", value: announced(fieldNames)),
+      .init(id: "Límites de texto usados", value: announced(limits)),
+      .init(id: "Tipos de imagen", value: announced(imageTypes)),
+      .init(id: "Campos de imagen", value: announced(imageFields)),
+      .init(id: "Gráficos dinámicos", value: imageTypes.contains("DYNAMIC") ? "Anunciados" : "Sin anuncio"),
+      .init(id: "Pulsaciones anunciadas", value: announced(buttons)),
+      .init(id: "Navegación nativa", value: capabilities.hmiCapabilities?.navigation.map { $0.boolValue ? "Anunciada" : "No disponible" } ?? "Sin anuncio"),
+      .init(id: "RPC de navegación permitidos ahora", value: announced(permitted)),
+      .init(id: "Permiso actual de SubscribeButton", value: permissions.isRPCNameAllowed(.subscribeButton) ? "Sí" : "Sin permiso informado"),
+      .init(id: "Contexto HMI", value: manager.systemContext.rawValue.rawValue),
+      .init(id: "Estado de audio SDL", value: manager.audioStreamingState.rawValue.rawValue)
+    ]
+  }
+
+  private func announced(_ values: [String]) -> String {
+    values.isEmpty ? "Sin anuncio" : values.joined(separator: ", ")
+  }
+
+  private func sendDrivingFrame(_ frame: DrivingFrame, completion: @escaping (String?) -> Void) {
+    guard isReady, let manager, manager.hmiLevel == .full, manager.systemContext == .main,
+          manager.permissionManager.isRPCNameAllowed(.show) else {
+      completion("Pantalla SDL fuera de contexto o sin permiso")
+      return
+    }
+    let rpc = SDLShow()
+    for line in frame.lines {
+      switch line.id {
+      case 1: rpc.mainField1 = line.text
+      case 2: rpc.mainField2 = line.text
+      case 3: rpc.mainField3 = line.text
+      case 4: rpc.mainField4 = line.text
+      default: break
+      }
+    }
+    let generation = transportGeneration
+    manager.send(request: rpc) { [weak self] _, response, error in
+      DispatchQueue.main.async {
+        guard let self, self.isReady, generation == self.transportGeneration, self.onEvent != nil else { return }
+        if response?.success.boolValue == true {
+          if !self.didApplyDrivingFrame {
+            self.didApplyDrivingFrame = true
+            self.onEvent?(.diagnostic("SYNC aceptó el primer Show de conducción simulada."))
+          }
+          completion(nil)
+        } else {
+          let code = response?.resultCode.rawValue.rawValue ?? self.errorCode(error)
+          let message = "Show no se aplicó (\(code))."
+          self.onEvent?(.diagnostic(message))
+          completion(message)
+        }
+      }
+    }
   }
 
   private func addMenuEntry(using manager: SDLManager) {
@@ -232,6 +400,21 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
   }
 
   nonisolated func hmiLevel(_ oldLevel: SDLHMILevel, didChangeToLevel newLevel: SDLHMILevel) {
+    DispatchQueue.main.async { [weak self] in
+      self?.onEvent?(.diagnostic("Nivel HMI: \(oldLevel.rawValue.rawValue) → \(newLevel.rawValue.rawValue)."))
+      self?.refreshCapabilitiesAndMenu()
+    }
+  }
+
+  nonisolated func audioStreamingState(_ oldState: SDLAudioStreamingState?, didChangeToState newState: SDLAudioStreamingState) {
+    DispatchQueue.main.async { [weak self] in
+      let old = oldState?.rawValue.rawValue ?? "Sin estado"
+      self?.onEvent?(.diagnostic("Audio SDL: \(old) → \(newState.rawValue.rawValue)."))
+      self?.refreshCapabilitiesAndMenu()
+    }
+  }
+
+  nonisolated func systemContext(_ oldContext: SDLSystemContext?, didChangeToContext newContext: SDLSystemContext) {
     DispatchQueue.main.async { [weak self] in
       self?.refreshCapabilitiesAndMenu()
     }
