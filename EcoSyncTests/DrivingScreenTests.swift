@@ -10,6 +10,127 @@ final class DrivingScreenTests: XCTestCase {
     hmi: .init(level: "FULL", context: "MAIN"), showAllowed: true
   )
 
+  func testDashboardHasDistinctManeuversAndMusicNotePNG() throws {
+    let maneuvers: [Maneuver?] = [.straight, .slightLeft, .left, .slightRight, .right, .uTurn, .arrival, nil]
+    let size = CGSize(width: 80, height: 80)
+    let arrows = try maneuvers.map {
+      try XCTUnwrap(ProbeArt.drivingIcon(DrivingIcon($0), size: size).pngData())
+    }
+    let note = try XCTUnwrap(ProbeArt.drivingIcon(.music, size: size).pngData())
+    XCTAssertEqual(Set(arrows + [note]).count, 9)
+    let nav = NavigationState(status: .running, maneuver: .right, meters: 350, street: "Av. Morelos",
+                              updatedAt: nil, isSimulated: false)
+    let media = NowPlayingState(title: "Pista", artist: "Artista", elapsed: 72, duration: 225)
+    let panel = DrivingVisualContent(navigation: nav, media: media, source: .appleMusic, at: 0)
+    XCTAssertEqual(panel.icon, .right)
+    XCTAssertEqual(panel.navigation, "350 m | Derecha")
+    XCTAssertEqual(panel.detail, "Av. Morelos")
+    XCTAssertEqual(panel.time, "01:12 / 03:45")
+    let dashboard = ProbeArt.dashboard(panel, size: CGSize(width: 192, height: 96))
+    XCTAssertEqual(dashboard.cgImage?.width, 192)
+    XCTAssertEqual(dashboard.cgImage?.height, 96)
+    XCTAssertNotNil(dashboard.pngData())
+    var different = nav
+    different.maneuver = .left
+    let changed = DrivingVisualContent(navigation: different, media: media, source: .appleMusic, at: 0)
+    XCTAssertNotEqual(dashboard.pngData(), ProbeArt.dashboard(changed, size: dashboard.size).pngData())
+  }
+
+  func testVisualStrategyFallsBackOnPNGAndEffectiveDimensions() {
+    let options: [ProbeTemplate] = [.textWithGraphic, .graphicWithText, .largeGraphic]
+    XCTAssertEqual(DrivingVisualMode.candidates(templates: options, pngSupported: true, size: .init(width: 192, height: 96)),
+                   [.largeGraphic, .graphicWithText, .textWithGraphic])
+    XCTAssertEqual(DrivingVisualMode.candidates(templates: options, pngSupported: true, size: .init(width: 1000, height: 100)),
+                   [.graphicWithText, .textWithGraphic])
+    XCTAssertEqual(DrivingVisualMode.candidates(templates: options, pngSupported: false, size: nil), [])
+    XCTAssertEqual(DrivingVisualMode.candidates(templates: [.largeGraphic], pngSupported: true, size: nil), [])
+  }
+
+  func testHybridKeepsBothMediaFieldsAndTextFallbackKeepsFourRows() throws {
+    let nav = NavigationState(status: .running, maneuver: .slightRight, meters: 150,
+                              instruction: "Gira levemente a la derecha", updatedAt: nil, isSimulated: false)
+    let media = NowPlayingState(title: "Una pista de título bastante largo", artist: "Artista de nombre extenso")
+    let fields = (1...4).map { DrivingTextField(number: $0, width: 18) }
+    let hybrid = try XCTUnwrap(DrivingFrame.renderVisual(mode: .hybrid, navigation: nav, media: media,
+                                 fields: Array(fields.prefix(3)), mediaSource: .appleMusic, uptime: 0))
+    XCTAssertEqual(hybrid.artwork, .icon(.slightRight))
+    XCTAssertTrue(hybrid.lines[1].text.hasPrefix("Una pista"))
+    XCTAssertTrue(hybrid.lines[2].text.hasPrefix("Artista"))
+    XCTAssertTrue(hybrid.lines.allSatisfy { $0.text.count <= 18 })
+    let text = try XCTUnwrap(DrivingFrame.renderVisual(mode: .text, navigation: nav, media: media,
+                                fields: fields, mediaSource: .appleMusic, uptime: 0))
+    XCTAssertEqual(text.mode, .text)
+    XCTAssertEqual(text.lines.count, 4)
+    XCTAssertEqual(text.lines[1].text, "")
+    XCTAssertTrue(text.lines[2].text.hasSuffix("..."))
+    XCTAssertTrue(text.lines[3].text.hasSuffix("..."))
+  }
+
+  func testMarqueeStepsStayLocalAndCannotDelayNavigation() throws {
+    let nav = SimulatedNavigationProvider()
+    var clock: TimeInterval = 0
+    let presenter = DrivingScreenPresenter(navigation: nav, now: { clock })
+    defer { presenter.disconnect(); presenter.reset() }
+    let long = "Gira a la derecha por una avenida extensa"
+    XCTAssertEqual(DrivingMarquee.window(long, width: 8, step: 0), "Gira a l")
+    XCTAssertEqual(DrivingMarquee.window(long, width: 8, step: 3), "ira a la")
+    XCTAssertEqual(DrivingMarquee.window("Corto", width: 8, step: 3), "Corto")
+    nav.start()
+    var frames: [DrivingFrame] = []
+    presenter.connect { frame, done in frames.append(frame); done(nil) }
+    presenter.updateDisplay(activeDisplay)
+    presenter.useVisualMode(.composite)
+    for step in 0...12 { _ = DrivingMarquee.window(long, width: 8, step: step) }
+    XCTAssertEqual(frames.count, 1)
+
+    let old = try XCTUnwrap(presenter.preview)
+    for _ in 0..<7 { nav.advance() }
+    presenter.setLineLimit(24)
+    XCTAssertNil(presenter.latestFrame(for: old))
+    clock = 4
+    presenter.flush()
+    XCTAssertEqual(frames.count, 2)
+    guard case .panel(let panel) = frames.last?.artwork else { return XCTFail("Expected a driving panel") }
+    XCTAssertEqual(panel.icon, .straight)
+    XCTAssertEqual(presenter.showStatus.lastAcceptedMode, .composite)
+  }
+
+  func testVisualRejectionRestoresTextAndReconnectUsesLatestState() {
+    let presenter = DrivingScreenPresenter(interval: 0)
+    defer { presenter.disconnect() }
+    var frames: [DrivingFrame] = []
+    var errors: [String] = []
+    presenter.connect(onVisualFailure: { reason in
+      errors.append(reason)
+      presenter.useVisualMode(.text)
+      presenter.resumeAfterGraphics()
+    }) { frame, done in
+      frames.append(frame)
+      done(frame.mode == .composite ? .init(message: "PNG sin respuesta", dispatched: false) : nil)
+    }
+    presenter.updateDisplay(activeDisplay)
+    presenter.useVisualMode(.composite)
+    XCTAssertEqual(frames.map(\.mode), [.text, .composite, .text])
+    XCTAssertEqual(errors, ["PNG sin respuesta"])
+    XCTAssertEqual(presenter.showStatus.lastAcceptedMode, .text)
+    presenter.disconnect()
+    presenter.nextTrack()
+    presenter.connect { frame, done in frames.append(frame); done(nil) }
+    presenter.updateDisplay(activeDisplay)
+    XCTAssertEqual(frames.last?.mode, .text)
+    XCTAssertTrue(frames.last?.lines[2].text.contains("Camino de") == true)
+  }
+
+  func testPlaybackTimingRequiresBothFiniteValues() {
+    XCTAssertNil(NowPlayingState(title: "Pista", elapsed: 72).timeLabel(at: 72))
+    XCTAssertNil(NowPlayingState(elapsed: .nan, duration: 225).timeLabel(at: 72))
+    XCTAssertNil(NowPlayingState(elapsed: 72, duration: .infinity).timeLabel(at: 72))
+    XCTAssertEqual(NowPlayingState(playback: .playing, elapsed: 70, duration: 225, sampledAt: 100)
+      .timeLabel(at: 102), "01:12 / 03:45")
+    XCTAssertEqual(NowPlayingState(playback: .paused, elapsed: 72, duration: 225, sampledAt: 100)
+      .timeLabel(at: 120), "01:12 / 03:45")
+  }
+
   func testGraphicsProbeSuspendsTextAndResendsLatestFrameOnRestore() {
     let presenter = DrivingScreenPresenter(interval: 0)
     var frames: [DrivingFrame] = []
@@ -31,7 +152,7 @@ final class DrivingScreenTests: XCTestCase {
 
   func testGraphicsProbeWaitsForTextAlreadyInFlightAndResetsOnDisconnect() {
     let presenter = DrivingScreenPresenter(interval: 0)
-    var complete: ((String?) -> Void)?
+    var complete: ((DrivingShowFailure?) -> Void)?
     presenter.connect { _, done in complete = done }
     presenter.updateDisplay(activeDisplay)
 
@@ -257,7 +378,7 @@ final class DrivingScreenTests: XCTestCase {
     clock = 1
     presenter.flush()
     XCTAssertEqual(frames.count, 1)
-    clock = 2
+    clock = 4
     presenter.flush()
     presenter.flush()
     XCTAssertEqual(frames.count, 2)
@@ -330,7 +451,7 @@ final class DrivingScreenTests: XCTestCase {
   func testDisconnectRestoresLatestFrameAndIgnoresOldReply() {
     let presenter = DrivingScreenPresenter(interval: 0)
     presenter.setLineLimit(30)
-    var oldReply: ((String?) -> Void)?
+    var oldReply: ((DrivingShowFailure?) -> Void)?
     presenter.connect { _, done in oldReply = done }
     presenter.updateDisplay(activeDisplay)
     presenter.disconnect()
@@ -339,10 +460,93 @@ final class DrivingScreenTests: XCTestCase {
     var frames: [DrivingFrame] = []
     presenter.connect { frame, done in frames.append(frame); done(nil) }
     presenter.updateDisplay(activeDisplay)
-    oldReply?("Respuesta antigua")
+    oldReply?(.init(message: "Respuesta antigua"))
     XCTAssertEqual(frames.count, 1)
     XCTAssertTrue(frames[0].lines[2].text.contains("Camino de regreso"))
     XCTAssertEqual(presenter.outputStatus, "Plantilla predeterminada de SYNC")
+  }
+
+  func testTransientShowRejectionDoesNotLatchDuringContinuousInput() {
+    var clock: TimeInterval = 0
+    var frames: [DrivingFrame] = []
+    let presenter = DrivingScreenPresenter(now: { clock })
+    presenter.setLineLimit(30)
+    presenter.connect { frame, done in
+      frames.append(frame)
+      done(frames.count == 1
+        ? .fromSDL(code: "TOO_MANY_PENDING_REQUESTS", receivedResponse: true) : nil)
+    }
+    presenter.updateDisplay(activeDisplay)
+    presenter.nextTrack()
+    clock = 1
+    presenter.nextTrack()
+    clock = 4
+    presenter.flush()
+    XCTAssertEqual(frames.count, 2)
+    XCTAssertTrue(frames.last?.lines[2].text.contains("Luces de la") == true)
+    presenter.disconnect()
+  }
+
+  func testMissingShowResponseRetriesNewestFrameAndIgnoresLateCompletion() async {
+    var clock: TimeInterval = 0
+    let presenter = DrivingScreenPresenter(interval: 0, responseTimeout: 0.01, now: { clock })
+    presenter.setLineLimit(30)
+    defer { presenter.disconnect() }
+    var frames: [DrivingFrame] = []
+    var completions: [(DrivingShowFailure?) -> Void] = []
+    presenter.connect { frame, done in frames.append(frame); completions.append(done) }
+    presenter.updateDisplay(activeDisplay)
+    presenter.nextTrack()
+    presenter.nextTrack()
+    for _ in 0..<50 where presenter.showStatus.timedOut == 0 {
+      try? await Task.sleep(for: .milliseconds(5))
+    }
+    XCTAssertEqual(presenter.showStatus.timedOut, 1)
+    clock = 2
+    presenter.flush()
+    XCTAssertEqual(frames.count, 2)
+    XCTAssertTrue(frames.last?.lines[2].text.contains("Luces de la ciudad") == true)
+    completions.first?(nil)
+    XCTAssertEqual(presenter.showStatus.accepted, 0)
+    completions.last?(nil)
+    XCTAssertEqual(presenter.showStatus.accepted, 1)
+    XCTAssertNotNil(presenter.showStatus.lastAcceptedAt)
+  }
+
+  func testThrottledFrameFlushesWithoutFurtherProviderEvents() async {
+    let presenter = DrivingScreenPresenter(interval: 0.04)
+    defer { presenter.disconnect() }
+    presenter.setLineLimit(30)
+    var frames: [DrivingFrame] = []
+    presenter.connect { frame, done in frames.append(frame); done(nil) }
+    presenter.updateDisplay(activeDisplay)
+    presenter.nextTrack()
+    presenter.nextTrack()
+    XCTAssertEqual(frames.count, 1)
+    for _ in 0..<50 where frames.count == 1 {
+      try? await Task.sleep(for: .milliseconds(5))
+    }
+    XCTAssertEqual(frames.count, 2)
+    XCTAssertTrue(frames.last?.lines[2].text.contains("Luces de la ciudad") == true)
+  }
+
+  func testGraphicsAndTextShareShowCooldown() {
+    var clock: TimeInterval = 0
+    let presenter = DrivingScreenPresenter(now: { clock })
+    defer { presenter.disconnect() }
+    var frames = 0
+    presenter.connect { _, done in frames += 1; done(nil) }
+    presenter.updateDisplay(activeDisplay)
+    XCTAssertTrue(presenter.suspendForGraphics())
+    XCTAssertFalse(presenter.reserveGraphicsShow())
+    clock = 4
+    XCTAssertTrue(presenter.reserveGraphicsShow())
+    XCTAssertFalse(presenter.reserveGraphicsShow())
+    presenter.resumeAfterGraphics()
+    XCTAssertEqual(frames, 1)
+    clock = 8
+    presenter.flush()
+    XCTAssertEqual(frames, 2)
   }
 
   func testRejectionSuspendsTrafficUntilTheDisplayContextChanges() {
@@ -350,7 +554,7 @@ final class DrivingScreenTests: XCTestCase {
     var calls = 0
     presenter.connect { _, done in
       calls += 1
-      done("Show no se aplicó (DISALLOWED).")
+      done(.init(message: "Show no se aplicó (DISALLOWED)."))
     }
     presenter.updateDisplay(activeDisplay)
     presenter.nextTrack()

@@ -48,10 +48,11 @@ final class MusicKitSystemPlaybackClient: SystemPlaybackClient {
     guard access == .authorized else { return .init() }
     if let entry = player.queue.currentEntry, !entry.title.isEmpty {
       let artist: String?
+      let duration: TimeInterval?
       switch entry.item {
-      case .song(let song): artist = song.artistName
-      case .musicVideo(let video): artist = video.artistName
-      default: artist = nil
+      case .song(let song): (artist, duration) = (song.artistName, song.duration)
+      case .musicVideo(let video): (artist, duration) = (video.artistName, video.duration)
+      default: (artist, duration) = (nil, nil)
       }
       let playback: NowPlayingState.Playback?
       switch player.state.playbackStatus {
@@ -59,7 +60,8 @@ final class MusicKitSystemPlaybackClient: SystemPlaybackClient {
       case .paused, .stopped: playback = .paused
       default: playback = nil
       }
-      return .init(title: entry.title, artist: artist, playback: playback)
+      return .init(title: entry.title, artist: artist, playback: playback, elapsed: player.playbackTime,
+                   duration: duration, sampledAt: ProcessInfo.processInfo.systemUptime)
     }
 
     let item = fallback.nowPlayingItem
@@ -69,7 +71,9 @@ final class MusicKitSystemPlaybackClient: SystemPlaybackClient {
     case .paused, .stopped, .interrupted: playback = .paused
     default: playback = nil
     }
-    return .init(title: item?.title, artist: item?.artist, playback: playback)
+    return .init(title: item?.title, artist: item?.artist, playback: playback,
+                 elapsed: item == nil ? nil : fallback.currentPlaybackTime, duration: item?.playbackDuration,
+                 sampledAt: ProcessInfo.processInfo.systemUptime)
   }
 
   func observe(_ changed: @escaping () -> Void) -> AnyCancellable {

@@ -7,11 +7,16 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		F712897DE6BF47B99C327B07 /* RouteProgressTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F712897DE6BF47B99C327B08 /* RouteProgressTests.swift */; };
+		F712897DE6BF47B99C327B05 /* NavigationSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F712897DE6BF47B99C327B06 /* NavigationSetupView.swift */; };
+		F712897DE6BF47B99C327B03 /* MapKitNavigationProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = F712897DE6BF47B99C327B04 /* MapKitNavigationProvider.swift */; };
+		F712897DE6BF47B99C327B01 /* RouteProgress.swift in Sources */ = {isa = PBXBuildFile; fileRef = F712897DE6BF47B99C327B02 /* RouteProgress.swift */; };
 		F712897DE6BF47B99C327A03 /* GraphicsProbePanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F712897DE6BF47B99C327A04 /* GraphicsProbePanel.swift */; };
 		F712897DE6BF47B99C327A01 /* GraphicsProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = F712897DE6BF47B99C327A02 /* GraphicsProbe.swift */; };
 		77C55169314F4FB6BD8C140A /* AppleMusicNowPlaying.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77C55169314F4FB6BD8C140B /* AppleMusicNowPlaying.swift */; };
 		F16177D84BD0454D9FC9E6C2 /* DrivingScreenTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF464469F3CB496383CF8CDB /* DrivingScreenTests.swift */; };
 		4C6904E0E2CE42F7A44FB5BB /* DrivingPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B94E3BD497F4DEAB5C67288 /* DrivingPreview.swift */; };
+		DD770001A000000000000001 /* DrivingVisual.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD770001A000000000000002 /* DrivingVisual.swift */; };
 		0E40B388696441C89AC307D8 /* DrivingScreenPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A977AD476CF3490699B563C1 /* DrivingScreenPresenter.swift */; };
 		DB69B84FA698444AB2CE1A73 /* DrivingData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7FE939E7FA644FCC84835779 /* DrivingData.swift */; };
 		51A125A6C01340BAB73D6D03 /* AccessoryDiscoveryServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51A125A6C01340BAB73D6D04 /* AccessoryDiscoveryServiceTests.swift */; };
@@ -52,11 +57,16 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		F712897DE6BF47B99C327B08 /* RouteProgressTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RouteProgressTests.swift; sourceTree = "<group>"; };
+		F712897DE6BF47B99C327B06 /* NavigationSetupView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NavigationSetupView.swift; sourceTree = "<group>"; };
+		F712897DE6BF47B99C327B04 /* MapKitNavigationProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MapKitNavigationProvider.swift; sourceTree = "<group>"; };
+		F712897DE6BF47B99C327B02 /* RouteProgress.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RouteProgress.swift; sourceTree = "<group>"; };
 		F712897DE6BF47B99C327A04 /* GraphicsProbePanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GraphicsProbePanel.swift; sourceTree = "<group>"; };
 		F712897DE6BF47B99C327A02 /* GraphicsProbe.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GraphicsProbe.swift; sourceTree = "<group>"; };
 		77C55169314F4FB6BD8C140B /* AppleMusicNowPlaying.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppleMusicNowPlaying.swift; sourceTree = "<group>"; };
 		BF464469F3CB496383CF8CDB /* DrivingScreenTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DrivingScreenTests.swift; sourceTree = "<group>"; };
 		2B94E3BD497F4DEAB5C67288 /* DrivingPreview.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DrivingPreview.swift; sourceTree = "<group>"; };
+		DD770001A000000000000002 /* DrivingVisual.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DrivingVisual.swift; sourceTree = "<group>"; };
 		A977AD476CF3490699B563C1 /* DrivingScreenPresenter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DrivingScreenPresenter.swift; sourceTree = "<group>"; };
 		7FE939E7FA644FCC84835779 /* DrivingData.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DrivingData.swift; sourceTree = "<group>"; };
 		51A125A6C01340BAB73D6D04 /* AccessoryDiscoveryServiceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AccessoryDiscoveryServiceTests.swift; sourceTree = "<group>"; };
@@ -126,6 +136,7 @@
 			isa = PBXGroup;
 			children = (
 				51A125A6C01340BAB73D6D04 /* AccessoryDiscoveryServiceTests.swift */,
+				F712897DE6BF47B99C327B08 /* RouteProgressTests.swift */,
 				BF464469F3CB496383CF8CDB /* DrivingScreenTests.swift */,
 				75DE34AEA4A7A7E44BE1D698 /* ConnectionServiceTests.swift */,
 			);
@@ -149,9 +160,13 @@
 				77C55169314F4FB6BD8C140B /* AppleMusicNowPlaying.swift */,
 				F712897DE6BF47B99C327A02 /* GraphicsProbe.swift */,
 				F712897DE6BF47B99C327A04 /* GraphicsProbePanel.swift */,
+				F712897DE6BF47B99C327B02 /* RouteProgress.swift */,
+				F712897DE6BF47B99C327B04 /* MapKitNavigationProvider.swift */,
+				F712897DE6BF47B99C327B06 /* NavigationSetupView.swift */,
 				7FE939E7FA644FCC84835779 /* DrivingData.swift */,
 				A977AD476CF3490699B563C1 /* DrivingScreenPresenter.swift */,
 				2B94E3BD497F4DEAB5C67288 /* DrivingPreview.swift */,
+				DD770001A000000000000002 /* DrivingVisual.swift */,
 				1746C55F7F7FBE77315C3F72 /* DiagnosticsView.swift */,
 				90F947D7D24A8D6F331AD373 /* EcoSyncApp.swift */,
 				BA5C1A76F3125BB2E897233C /* SmartDeviceLinkSession.swift */,
@@ -266,9 +281,13 @@
 				77C55169314F4FB6BD8C140A /* AppleMusicNowPlaying.swift in Sources */,
 				F712897DE6BF47B99C327A01 /* GraphicsProbe.swift in Sources */,
 				F712897DE6BF47B99C327A03 /* GraphicsProbePanel.swift in Sources */,
+				F712897DE6BF47B99C327B01 /* RouteProgress.swift in Sources */,
+				F712897DE6BF47B99C327B03 /* MapKitNavigationProvider.swift in Sources */,
+				F712897DE6BF47B99C327B05 /* NavigationSetupView.swift in Sources */,
 				DB69B84FA698444AB2CE1A73 /* DrivingData.swift in Sources */,
 				0E40B388696441C89AC307D8 /* DrivingScreenPresenter.swift in Sources */,
 				4C6904E0E2CE42F7A44FB5BB /* DrivingPreview.swift in Sources */,
+				DD770001A000000000000001 /* DrivingVisual.swift in Sources */,
 				8051C9333755C51CE939770B /* DiagnosticsView.swift in Sources */,
 				DAA178D251503D54F3056FBA /* EcoSyncApp.swift in Sources */,
 				2C9121D4F493CBADF3F8761E /* SmartDeviceLinkSession.swift in Sources */,
@@ -280,6 +299,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				51A125A6C01340BAB73D6D03 /* AccessoryDiscoveryServiceTests.swift in Sources */,
+				F712897DE6BF47B99C327B07 /* RouteProgressTests.swift in Sources */,
 				F16177D84BD0454D9FC9E6C2 /* DrivingScreenTests.swift in Sources */,
 				7F666F9CAF1645E984BEFB6F /* ConnectionServiceTests.swift in Sources */,
 			);

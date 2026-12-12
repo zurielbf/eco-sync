@@ -9,6 +9,27 @@ struct GraphicsProbePanel: View {
 
   var body: some View {
     Section {
+      DisclosureGroup("Diseño visual en SYNC") {
+        Text("Activa la prueba con el vehículo estacionado y EcoSync en la pantalla de SYNC. El diseño de texto se usa al iniciar.")
+          .font(.footnote)
+        LabeledContent("Plantilla del diseño", value: probe.visualLayoutLabel)
+        LabeledContent("Última carga PNG", value: probe.visualUploadStatus)
+        if let latency = probe.visualUploadMS {
+          LabeledContent("Tiempo de carga", value: "\(latency) ms")
+        }
+        Text(probe.visualReason).font(.footnote).foregroundStyle(.secondary)
+        if probe.visualOwnsDisplay {
+          if probe.visualTemplate != nil, probe.visualFrameAccepted {
+            Button("Confirmar imagen visible en SYNC") { probe.confirmVisual() }
+            Button("Imagen no visible: probar siguiente diseño") { probe.rejectVisual() }
+          }
+          Button("Restaurar solo texto") { probe.stopVisual() }
+            .disabled(probe.isBusy)
+        } else {
+          Button("Probar mejor diseño visual disponible") { probe.startVisual() }
+            .disabled(!probe.visualCanStart || probe.isBusy || probe.holdsDisplay)
+        }
+      }
       DisclosureGroup("Prueba gráfica de SYNC", isExpanded: $expanded) {
         Text("Haz la prueba con el vehículo estacionado y EcoSync abierto en SYNC.")
           .font(.footnote)
@@ -27,7 +48,7 @@ struct GraphicsProbePanel: View {
         }
         if let layout = probe.layout {
           LabeledContent("Plantilla confirmada", value: layout.rawValue)
-          LabeledContent("Iconos cargados", value: "\(probe.uploadedIcons.count)/5")
+          LabeledContent("Iconos cargados", value: "\(probe.uploadedIcons.count)/\(ProbeIcon.allCases.count)")
           Picker("Icono", selection: $icon) {
             ForEach(ProbeIcon.allCases) { Text($0.rawValue).tag($0) }
           }
@@ -50,6 +71,7 @@ struct GraphicsProbePanel: View {
             .disabled(probe.isBusy)
         }
       }
+      .disabled(probe.visualOwnsDisplay)
     }
     .onChange(of: probe.templates) { _, options in
       if !options.contains(template), let first = options.first { template = first }

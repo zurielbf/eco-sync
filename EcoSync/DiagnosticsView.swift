@@ -38,7 +38,7 @@ struct DiagnosticsView: View {
             }
             .disabled(connection.isActive || connection.isClosing)
             if profile == .media {
-              Text("Selecciona y autoriza Apple Music en Conducción simulada. Para cambiar el registro, desconecta y vuelve a conectar.")
+              Text("Selecciona y autoriza Apple Music en Navegación y medios. Para cambiar el registro, desconecta y vuelve a conectar.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             }
@@ -105,6 +105,7 @@ struct DiagnosticsView: View {
       }
       .navigationTitle("EcoSync")
       .onChange(of: scenePhase, initial: true) { _, phase in
+        if phase != .inactive { connection.driving.setForeground(phase == .active) }
         if phase == .active {
           discovery.activate(onEvent: connection.recordAccessoryEvent)
           connection.observeAudioRoute()

@@ -19,6 +19,33 @@ enum ProbeIcon: String, CaseIterable, Identifiable {
   var id: Self { self }
 }
 
+enum DrivingIcon: String, CaseIterable {
+  case left, right, straight, uTurn, music, slightLeft, slightRight, arrival, recenter
+
+  init(_ probe: ProbeIcon) {
+    switch probe {
+    case .left: self = .left
+    case .right: self = .right
+    case .straight: self = .straight
+    case .uTurn: self = .uTurn
+    case .music: self = .music
+    }
+  }
+
+  init(_ maneuver: Maneuver?) {
+    switch maneuver {
+    case .slightLeft: self = .slightLeft
+    case .left: self = .left
+    case .slightRight: self = .slightRight
+    case .right: self = .right
+    case .straight: self = .straight
+    case .uTurn: self = .uTurn
+    case .arrival: self = .arrival
+    case nil: self = .recenter
+    }
+  }
+}
+
 enum ProbeArt {
   static func size(advertised: CGSize?, composite: Bool) -> CGSize {
     let fallback = composite ? CGSize(width: 192, height: 96) : CGSize(width: 64, height: 64)
@@ -29,6 +56,10 @@ enum ProbeArt {
   }
 
   static func icon(_ icon: ProbeIcon, size: CGSize) -> UIImage {
+    drivingIcon(DrivingIcon(icon), size: size)
+  }
+
+  static func drivingIcon(_ icon: DrivingIcon, size: CGSize) -> UIImage {
     render(size: size) { context in
       let scale = min(size.width, size.height) / 100
       context.translateBy(x: (size.width - 100 * scale) / 2, y: (size.height - 100 * scale) / 2)
@@ -49,8 +80,29 @@ enum ProbeArt {
         stroke([(12, 55), (25, 69), (38, 55)], in: context)
         return
       }
+      if icon == .arrival {
+        stroke([(25, 82), (25, 22), (73, 22), (61, 39), (73, 56), (25, 56)], in: context)
+        return
+      }
+      if icon == .recenter {
+        context.strokeEllipse(in: CGRect(x: 24, y: 24, width: 52, height: 52))
+        context.fillEllipse(in: CGRect(x: 43, y: 43, width: 14, height: 14))
+        stroke([(50, 15), (50, 26)], in: context)
+        stroke([(50, 74), (50, 85)], in: context)
+        stroke([(15, 50), (26, 50)], in: context)
+        stroke([(74, 50), (85, 50)], in: context)
+        return
+      }
       context.translateBy(x: 50, y: 50)
-      context.rotate(by: icon == .left ? -.pi / 2 : icon == .right ? .pi / 2 : 0)
+      let angle: CGFloat
+      switch icon {
+      case .left: angle = -.pi / 2
+      case .right: angle = .pi / 2
+      case .slightLeft: angle = -.pi / 4
+      case .slightRight: angle = .pi / 4
+      default: angle = 0
+      }
+      context.rotate(by: angle)
       context.translateBy(x: -50, y: -50)
       stroke([(50, 80), (50, 20)], in: context)
       stroke([(28, 42), (50, 20), (72, 42)], in: context)
@@ -73,6 +125,48 @@ enum ProbeArt {
                      width: size.width - 2 * padding, height: row),
           withAttributes: attributes
         )
+      }
+    }
+  }
+
+  static func dashboard(_ content: DrivingVisualContent, size: CGSize) -> UIImage {
+    render(size: size) { context in
+      let padding = size.height * 0.05
+      let iconSide = min(size.height * 0.50, size.width * 0.26)
+      let navX = iconSide + padding * 2
+      drivingIcon(content.icon, size: CGSize(width: iconSide, height: iconSide))
+        .draw(in: CGRect(x: padding, y: padding, width: iconSide, height: iconSide))
+      func label(_ value: String, x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat, bold: Bool = false) {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        (value as NSString).draw(in: CGRect(x: x, y: y, width: width, height: height), withAttributes: [
+          .font: UIFont.systemFont(ofSize: height * 0.77, weight: bold ? .bold : .regular),
+          .foregroundColor: UIColor.white, .paragraphStyle: style
+        ])
+      }
+      let topRow = size.height * 0.23
+      label(content.navigation, x: navX, y: padding, width: size.width - navX - padding, height: topRow, bold: true)
+      if let detail = content.detail {
+        label(detail, x: navX, y: padding + topRow, width: size.width - navX - padding, height: topRow * 0.82)
+      }
+      let divider = size.height * 0.56
+      context.setStrokeColor(UIColor.lightGray.cgColor)
+      context.setLineWidth(1)
+      stroke([(padding, divider), (size.width - padding, divider)], in: context)
+      let note = size.height * 0.27
+      let lowerX = note + 2 * padding
+      let lowerRow = size.height * 0.17
+      drivingIcon(.music, size: CGSize(width: note, height: note))
+        .draw(in: CGRect(x: padding, y: divider + padding, width: note, height: note))
+      let titleY = divider + padding
+      label(content.title, x: lowerX, y: titleY, width: size.width - lowerX - padding, height: lowerRow, bold: true)
+      let timeWidth = content.time.map {
+        ($0 as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: lowerRow * 0.77)]).width + padding
+      } ?? 0
+      label(content.artist, x: lowerX, y: titleY + lowerRow,
+            width: max(1, size.width - lowerX - timeWidth - padding), height: lowerRow)
+      if let time = content.time {
+        label(time, x: size.width - timeWidth, y: titleY + lowerRow, width: timeWidth, height: lowerRow)
       }
     }
   }
@@ -105,6 +199,26 @@ final class GraphicsProbe: ObservableObject {
   @Published private(set) var capabilitySummary = "Sin datos de SYNC"
   @Published private(set) var status = "Conecta SYNC y abre EcoSync."
 
+  @Published private(set) var visualTemplate: ProbeTemplate?
+  @Published private(set) var visualOwnsDisplay = false
+  @Published private(set) var visualFrameAccepted = false
+  @Published private(set) var visualUploadStatus = "Sin carga"
+  @Published private(set) var visualUploadMS: Int?
+  @Published private(set) var visualReason = "Diseño de texto verificado"
+  @Published private(set) var visualCanStart = false
+  var visualLayoutLabel: String { visualTemplate?.rawValue ?? restoreLayout ?? "Texto de registro" }
+
+  private enum VisualTransition { case next, text }
+  private var visualTransition: VisualTransition?
+  private var visualCandidates: [ProbeTemplate] = []
+  private var preferredVisual: (template: ProbeTemplate, mode: ConnectionMode, isMedia: Bool)?
+  private var visualConnectionMode: ConnectionMode?
+  private var visualRestoreRequired = false
+  private var visualIconCache: [DrivingIcon: SDLImage] = [:]
+  private var visualSlot = 0
+  private var visualRPC: UUID?
+  private var visualDeadline: Task<Void, Never>?
+
   private weak var manager: SDLManager?
   private weak var driving: DrivingScreenPresenter?
   private var blockers: (() -> [String])?
@@ -118,10 +232,11 @@ final class GraphicsProbe: ObservableObject {
   private var showAt: TimeInterval?
   private var lastShow: String?
 
-  func attach(manager: SDLManager, driving: DrivingScreenPresenter?,
+  func attach(manager: SDLManager, driving: DrivingScreenPresenter?, mode: ConnectionMode,
               blockers: @escaping () -> [String], log: @escaping (String) -> Void) {
     detach()
     self.manager = manager
+    visualConnectionMode = mode
     self.driving = driving
     self.blockers = blockers
     self.log = log
@@ -139,11 +254,40 @@ final class GraphicsProbe: ObservableObject {
       $0 == "DEFAULT" || (baseline == "NON-MEDIA" && $0 == "NON_MEDIA")
     }
     describe(capabilities)
+    let options = visualOptions
+    visualCanStart = restoreLayout != nil && !options.isEmpty
+    if !visualCanStart {
+      visualReason = restoreLayout == nil ? "Sin plantilla anunciada para volver al texto"
+        : "Sin plantilla compatible con PNG y campo graphic"
+    } else if let preferredVisual, preferredVisual.mode == mode,
+              preferredVisual.isMedia == manager.configuration.lifecycleConfig.isMedia,
+              options.contains(preferredVisual.template) {
+      visualCandidates = Array(options.drop(while: { $0 != preferredVisual.template }))
+      visualOwnsDisplay = true
+      visualTransition = .next
+      visualReason = "Restaurando diseño confirmado en esta sesión de la app"
+    }
     status = templates.isEmpty ? "SYNC no anunció las plantillas de prueba." : "Elige una plantilla para preparar los PNG."
   }
 
   func detach() {
     generation = UUID()
+    visualDeadline?.cancel()
+    visualDeadline = nil
+    visualRPC = nil
+    visualTransition = nil
+    visualCandidates = []
+    visualConnectionMode = nil
+    visualRestoreRequired = false
+    visualIconCache = [:]
+    visualSlot = 0
+    visualTemplate = nil
+    visualOwnsDisplay = false
+    visualCanStart = false
+    visualFrameAccepted = false
+    visualUploadStatus = "Sin carga"
+    visualUploadMS = nil
+    visualReason = "Diseño de texto verificado"
     manager = nil
     driving = nil
     blockers = nil
@@ -161,7 +305,7 @@ final class GraphicsProbe: ObservableObject {
   }
 
   func prepare(_ template: ProbeTemplate) {
-    guard !isBusy, templates.contains(template),
+    guard !visualOwnsDisplay, !isBusy, templates.contains(template),
           let manager = permitted(rpc: .setDisplayLayout) else { return }
     guard manager.permissionManager.isRPCNameAllowed(.putFile) else {
       report("PutFile sin permiso SDL."); return
@@ -195,19 +339,19 @@ final class GraphicsProbe: ObservableObject {
   }
 
   func show(_ icon: ProbeIcon, withText: Bool) {
-    guard !isBusy, let image = assets[icon] else { return }
+    guard !visualOwnsDisplay, !isBusy, let image = assets[icon] else { return }
     sendShow(image, label: icon.rawValue, withText: withText)
   }
 
   func showComposite() {
-    guard !isBusy, layout != nil, let current, let driving else { return }
+    guard !visualOwnsDisplay, !isBusy, layout != nil, let current, let driving else { return }
     guard acceptsPNG(current) else { report("El campo graphic no anunció GRAPHIC_PNG."); return }
     guard permitted(rpc: .show) != nil else { return }
     let navigation = driving.navigation
     let maneuver = [navigation.distance, navigation.maneuver?.rawValue].compactMap { $0 }.joined(separator: " | ")
     let lines = [
       maneuver.isEmpty ? navigation.status.rawValue : maneuver,
-      navigation.street.map { "SIM " + $0 } ?? "SIM · Sin calle",
+      (navigation.isSimulated ? "SIM " : "") + (navigation.street ?? "Sin calle"),
       (driving.mediaSource == .demo ? "Demo " : "") + (driving.media.title ?? "Sin pista"),
       driving.media.artist ?? "Sin artista"
     ]
@@ -228,7 +372,7 @@ final class GraphicsProbe: ObservableObject {
   }
 
   func restore() {
-    guard holdsDisplay, !isBusy else { return }
+    guard !visualOwnsDisplay, holdsDisplay, !isBusy else { return }
     guard let restoreLayout else {
       report("SYNC no anunció una plantilla de retorno. Desconecta y registra EcoSync de nuevo para volver al texto.")
       return
@@ -279,9 +423,11 @@ final class GraphicsProbe: ObservableObject {
     }
   }
 
-  private func upload(_ image: UIImage, label: String, manager: SDLManager, completion: @escaping (SDLImage?) -> Void) {
-    let name = "gfx-" + UUID().uuidString
+  private func upload(_ image: UIImage, label: String, manager: SDLManager, name fixedName: String? = nil,
+                      overwrite: Bool = false, completion: @escaping (SDLImage?) -> Void) {
+    let name = fixedName ?? "gfx-" + UUID().uuidString
     let artwork = SDLArtwork(image: image, name: name, persistent: false, as: .PNG)
+    artwork.overwrite = overwrite
     let dimensions = "\(Int(image.size.width)) × \(Int(image.size.height))"
     let bytes = artwork.data.count
     let imageName = artwork.imageRPC.value
@@ -299,8 +445,8 @@ final class GraphicsProbe: ObservableObject {
 
   private func sendShow(_ image: SDLImage, label: String, withText: Bool) {
     guard let layout, let manager = permitted(rpc: .show) else { return }
-    if let showAt, elapsed(showAt) < 1_000 {
-      report("Espera un segundo entre pruebas Show."); return
+    guard driving?.reserveGraphicsShow() == true else {
+      report("Espera cuatro segundos entre solicitudes Show de texto o gráficos."); return
     }
     let request = SDLShow()
     request.graphic = image
@@ -409,5 +555,193 @@ final class GraphicsProbe: ObservableObject {
   private func report(_ message: String) {
     status = message
     log?(message)
+  }
+}
+
+extension GraphicsProbe {
+  private var visualOptions: [ProbeTemplate] {
+    guard let original else { return [] }
+    return DrivingVisualMode.candidates(templates: templates, pngSupported: acceptsPNG(original),
+                                        size: resolution(original))
+  }
+
+  func startVisual() {
+    guard visualCanStart, !holdsDisplay, !visualOwnsDisplay, !isBusy,
+          permitted(rpc: .setDisplayLayout) != nil, permitted(rpc: .putFile) != nil else { return }
+    visualOwnsDisplay = true
+    visualCandidates = visualOptions
+    visualReason = "Preparando diseño anunciado por SYNC"
+    visualTransition = .next
+    advanceVisualTransition()
+  }
+
+  func confirmVisual() {
+    guard visualFrameAccepted, let visualTemplate, let visualConnectionMode, let manager else { return }
+    preferredVisual = (visualTemplate, visualConnectionMode, manager.configuration.lifecycleConfig.isMedia)
+    visualReason = "Imagen confirmada por el usuario"
+  }
+
+  func recordVisualAcceptance(_ mode: DrivingVisualMode) {
+    guard visualTransition == nil, let visualTemplate,
+          mode == (visualTemplate == .largeGraphic ? .composite : .hybrid) else { return }
+    visualFrameAccepted = true
+  }
+
+  func rejectVisual(_ reason: String = "Imagen sin confirmar en la pantalla") {
+    guard visualOwnsDisplay, visualTransition == nil else { return }
+    preferredVisual = nil
+    visualReason = reason
+    visualTransition = .next
+    advanceVisualTransition()
+  }
+
+  func stopVisual() {
+    guard visualOwnsDisplay else { return }
+    preferredVisual = nil
+    visualReason = "Diseño de texto solicitado"
+    visualTransition = .text
+    advanceVisualTransition()
+  }
+
+  func advanceVisualTransition() {
+    guard let transition = visualTransition, !isBusy, visualRPC == nil,
+          let manager, let driving, blockers?().isEmpty == true,
+          manager.permissionManager.isRPCNameAllowed(.setDisplayLayout),
+          driving.suspendForGraphics() else { return }
+    visualTransition = nil
+    let target: ProbeTemplate?
+    switch transition {
+    case .next: target = visualCandidates.isEmpty ? nil : visualCandidates.removeFirst()
+    case .text: target = nil
+    }
+    if target != nil, !manager.permissionManager.isRPCNameAllowed(.putFile) {
+      visualReason = "PutFile sin permiso SDL"
+      visualCandidates = []
+      visualTransition = .text
+      advanceVisualTransition()
+      return
+    }
+    if target == nil, !visualRestoreRequired {
+      finishVisualTextRestore()
+      return
+    }
+    guard let name = target?.rawValue ?? restoreLayout else {
+      visualReason = "Reconecta para recuperar la pantalla de texto"
+      return
+    }
+    isBusy = true
+    visualFrameAccepted = false
+    let token = startVisualRPC(timeout: 12) { [weak self] in
+      self?.finishVisualLayout(target, response: nil)
+    }
+    changeLayout(name, manager: manager) { [weak self] response in
+      guard let self, self.endVisualRPC(token) else { return }
+      self.finishVisualLayout(target, response: response)
+    }
+  }
+
+  private func finishVisualLayout(_ target: ProbeTemplate?, response: SDLRPCResponse?) {
+    isBusy = false
+    guard let target else {
+      if response?.success.boolValue == true {
+        finishVisualTextRestore()
+      } else {
+        visualTransition = nil
+        visualReason = "SYNC no confirmó el regreso a texto. Reconecta EcoSync."
+      }
+      return
+    }
+
+    if response == nil || response?.success.boolValue == true { visualRestoreRequired = true }
+    if response?.success.boolValue == true, let caps = (response as? SDLSetDisplayLayoutResponse)?.displayCapabilities ?? original,
+       acceptsPNG(caps) {
+      let fields = SmartDeviceLinkSession.drivingFields(from: caps.textFields)
+      let composite = target == .largeGraphic
+      let size = resolution(caps)
+      if composite ? DrivingVisualMode.compositeFits(size)
+        : fields.filter({ $0.width >= 13 }).count >= 3 {
+        current = caps
+        visualIconCache = [:]
+        visualTemplate = target
+        visualReason = "Plantilla aceptada. Comprueba la imagen en el Ford."
+        if visualTransition != nil {
+          advanceVisualTransition()
+          return
+        }
+        driving?.useVisualMode(composite ? .composite : .hybrid, fields: fields)
+        driving?.resumeAfterGraphics()
+        return
+      }
+    }
+    visualReason = "SYNC no confirmó " + target.rawValue + " con los campos necesarios"
+    // A missing response leaves the active layout unknown. Restore before trying more graphics.
+    if response == nil { visualCandidates = [] }
+    visualTransition = .next
+    advanceVisualTransition()
+  }
+
+  private func finishVisualTextRestore() {
+    visualTemplate = nil
+    visualFrameAccepted = false
+    visualOwnsDisplay = false
+    visualRestoreRequired = false
+    visualIconCache = [:]
+    current = nil
+    driving?.useVisualMode(.text)
+    driving?.resumeAfterGraphics()
+  }
+
+  func resolveVisual(_ artwork: DrivingArtwork, completion: @escaping (SDLImage?) -> Void) {
+    guard visualRPC == nil, let manager = permitted(rpc: .putFile), visualTemplate != nil, let current else {
+      completion(nil)
+      return
+    }
+    let image: UIImage
+    let name: String
+    let icon: DrivingIcon?
+    switch artwork {
+    case .icon(let value):
+      if let cached = visualIconCache[value] { completion(cached); return }
+      image = ProbeArt.drivingIcon(value, size: ProbeArt.size(advertised: resolution(current), composite: false))
+      name = "eco-driving-icon-" + value.rawValue
+      icon = value
+    case .panel(let content):
+      image = ProbeArt.dashboard(content, size: ProbeArt.size(advertised: resolution(current), composite: true))
+      visualSlot = (visualSlot + 1) % 3
+      name = "eco-driving-panel-" + String(visualSlot)
+      icon = nil
+    }
+    let started = ProcessInfo.processInfo.systemUptime
+    visualUploadStatus = "Cargando PNG"
+    let token = startVisualRPC(timeout: 4) { [weak self] in
+      self?.visualUploadStatus = "Carga sin respuesta"
+      self?.visualUploadMS = self?.elapsed(started)
+      completion(nil)
+    }
+    upload(image, label: "diseño visual", manager: manager, name: name, overwrite: true) { [weak self] result in
+      guard let self, self.endVisualRPC(token) else { return }
+      self.visualUploadStatus = result == nil ? "Carga rechazada" : "Carga aceptada"
+      self.visualUploadMS = self.elapsed(started)
+      if let result, let icon { self.visualIconCache[icon] = result }
+      completion(result)
+    }
+  }
+
+  private func startVisualRPC(timeout: TimeInterval, expired: @escaping () -> Void) -> UUID {
+    let token = UUID()
+    visualRPC = token
+    visualDeadline = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(timeout)) } catch { return }
+      if self?.endVisualRPC(token) == true { expired() }
+    }
+    return token
+  }
+
+  private func endVisualRPC(_ token: UUID) -> Bool {
+    guard visualRPC == token else { return false }
+    visualRPC = nil
+    visualDeadline?.cancel()
+    visualDeadline = nil
+    return true
   }
 }

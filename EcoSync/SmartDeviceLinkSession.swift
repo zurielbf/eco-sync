@@ -4,6 +4,7 @@ import SmartDeviceLink
 @MainActor
 final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
   private var manager: SDLManager?
+  private var connectionMode = ConnectionMode.vehicle
   private var observations: [NSObjectProtocol] = []
   private var onEvent: ((SessionEvent) -> Void)?
   private var onStop: (() -> Void)?
@@ -35,6 +36,7 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
 
   func start(configuration: ConnectionConfiguration, onEvent: @escaping (SessionEvent) -> Void) {
     self.onEvent = onEvent
+    connectionMode = configuration.mode
     let lifecycle = Self.lifecycleConfiguration(for: configuration)
     if configuration.mode == .vehicle { reportAccessoryVisibility() }
     let type = lifecycle.appType.rawValue.rawValue
@@ -223,15 +225,19 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
     driving?.connect(onBlockers: { [weak self] blockers in
       let message = blockers.isEmpty ? "Show habilitado." : "Show retenido: \(blockers.joined(separator: " · "))."
       self?.onEvent?(.diagnostic(message))
+    }, onVisualFailure: { [weak self] reason in
+      self?.graphics?.rejectVisual(reason)
+    }, onVisualAccepted: { [weak self] mode in
+      self?.graphics?.recordVisualAcceptance(mode)
     }) { [weak self] frame, completion in
       guard let self else {
-        completion("La sesión SDL se cerró")
+        completion(.init(message: "La sesión SDL se cerró", dispatched: false))
         return
       }
       self.sendDrivingFrame(frame, completion: completion)
     }
     if let manager {
-      graphics?.attach(manager: manager, driving: driving, blockers: { [weak self, weak manager] in
+      graphics?.attach(manager: manager, driving: driving, mode: connectionMode, blockers: { [weak self, weak manager] in
         guard let self, self.isReady, let manager else { return ["Sesión SDL no disponible"] }
         return self.drivingDisplay(manager: manager).blockers
       }, log: { [weak self] message in
@@ -280,7 +286,7 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
     // Before DISPLAY capability updates, only trust fields actually supplied by the legacy peer.
     let legacyDisplay = modernDisplayReported ? nil : manager.registerResponse?.displayCapabilities
     let textFields = modernDisplayReported ? window?.textFields ?? [] : legacyDisplay?.textFields ?? []
-    let drivingFields = drivingFields(from: textFields)
+    let drivingFields = Self.drivingFields(from: textFields)
     let newDiagnostics = drivingDiagnostics(
       manager: manager, window: window, textFields: textFields,
       displayReported: modernDisplayReported || legacyDisplay != nil, drivingFields: drivingFields
@@ -296,6 +302,7 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
       onEvent?(.diagnostic(snapshot.map { "\($0.id): \($0.value)" }.joined(separator: " · ")))
     }
     let display = drivingDisplay(manager: manager, fields: drivingFields)
+    graphics?.advanceVisualTransition()
     driving?.updateDisplay(display)
     if reportedCapabilities != fields {
       reportedCapabilities = fields
@@ -337,7 +344,7 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
     }
   }
 
-  private func drivingFields(from fields: [SDLTextField]) -> [DrivingTextField] {
+  static func drivingFields(from fields: [SDLTextField]) -> [DrivingTextField] {
     let names: [SDLTextFieldName] = [.mainField1, .mainField2, .mainField3, .mainField4]
     return names.enumerated().compactMap { index, name in
       guard let field = fields.first(where: { $0.name == name }), field.width.intValue > 0, field.rows.intValue > 0
@@ -416,21 +423,60 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
     )
   }
 
-  private func sendDrivingFrame(_ frame: DrivingFrame, completion: @escaping (String?) -> Void) {
+  private func sendDrivingFrame(_ frame: DrivingFrame, completion: @escaping (DrivingShowFailure?) -> Void) {
     guard isReady, let manager else {
-      let message = "Show retenido: la sesión SDL no está lista."
-      onEvent?(.diagnostic(message))
-      completion(message)
+      completion(.init(message: "Show retenido: la sesión SDL no está lista.", dispatched: false))
+      return
+    }
+    let blockers = drivingDisplay(manager: manager).blockers
+    guard blockers.isEmpty else {
+      completion(.init(message: "Show retenido: \(blockers.joined(separator: " · ")).", retryable: true, dispatched: false))
+      return
+    }
+    guard let artwork = frame.artwork else {
+      performDrivingShow(frame, image: nil, completion: completion)
+      return
+    }
+    guard let graphics else {
+      completion(.init(message: "No está disponible el adaptador gráfico", dispatched: false))
+      return
+    }
+    let generation = transportGeneration
+    let started = ProcessInfo.processInfo.systemUptime
+    graphics.resolveVisual(artwork) { [weak self] image in
+      guard let self, generation == self.transportGeneration else { return }
+      if self.isReady, let manager = self.manager, !self.drivingDisplay(manager: manager).blockers.isEmpty {
+        completion(.init(message: "Show gráfico retenido por HMI o permiso SDL", retryable: true, dispatched: false))
+      } else if let image {
+        guard ProcessInfo.processInfo.systemUptime - started <= 4,
+              let latest = self.driving?.latestFrame(for: frame) else {
+          completion(.init(message: "La navegación o la pista cambió durante la carga",
+                           retryable: true, dispatched: false, stalledArtwork: true))
+          self.graphics?.advanceVisualTransition()
+          return
+        }
+        self.performDrivingShow(latest, image: image, completion: completion)
+      } else {
+        completion(.init(message: "SYNC no confirmó la carga del PNG", dispatched: false))
+      }
+      self.graphics?.advanceVisualTransition()
+    }
+  }
+
+  private func performDrivingShow(_ frame: DrivingFrame, image: SDLImage?,
+                                  completion: @escaping (DrivingShowFailure?) -> Void) {
+    guard isReady, let manager else {
+      completion(.init(message: "Show retenido: la sesión SDL no está lista.", dispatched: false))
       return
     }
     let display = drivingDisplay(manager: manager)
     guard display.blockers.isEmpty else {
-      let message = "Show retenido: \(display.blockers.joined(separator: " · "))."
-      onEvent?(.diagnostic(message))
-      completion(message)
+      completion(.init(message: "Show retenido: \(display.blockers.joined(separator: " · ")).",
+                       retryable: true, dispatched: false))
       return
     }
     let rpc = SDLShow()
+    rpc.graphic = image
     for line in frame.lines {
       switch line.id {
       case 1: rpc.mainField1 = line.text
@@ -446,21 +492,23 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
       onEvent?(.diagnostic("Primer Show enviado al SDK: HMI=FULL, contexto=\(context), campos=\(frame.lines.count)."))
     }
     let generation = transportGeneration
+    driving?.recordSDKShowDispatch(frame)
     manager.send(request: rpc) { [weak self] _, response, error in
       DispatchQueue.main.async {
         guard let self, self.isReady, generation == self.transportGeneration, self.onEvent != nil else { return }
         if response?.success.boolValue == true {
           if !self.didApplyDrivingFrame {
             self.didApplyDrivingFrame = true
-            self.onEvent?(.diagnostic("SYNC aceptó el primer Show de conducción simulada."))
+            self.onEvent?(.diagnostic("SYNC aceptó el primer Show de conducción."))
           }
           completion(nil)
         } else {
           let code = response?.resultCode.rawValue.rawValue ?? self.errorCode(error)
-          let message = "Show no se aplicó (\(code))."
-          self.onEvent?(.diagnostic(message))
-          completion(message)
+          let failure = DrivingShowFailure.fromSDL(code: code, receivedResponse: response != nil)
+          self.onEvent?(.diagnostic(failure.message))
+          completion(failure)
         }
+        self.graphics?.advanceVisualTransition()
       }
     }
   }

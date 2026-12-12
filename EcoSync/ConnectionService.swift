@@ -138,7 +138,7 @@ final class ConnectionService: ObservableObject {
     self.timeout = timeout
     self.supportsAccessory = supportsAccessory
     self.makeSession = makeSession
-    driving = DrivingScreenPresenter(appleMusicClient: appleMusicClient)
+    driving = DrivingScreenPresenter(navigationSource: .live, appleMusicClient: appleMusicClient)
   }
 
   func connect(
