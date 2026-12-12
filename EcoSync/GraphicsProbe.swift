@@ -188,13 +188,67 @@ enum ProbeArt {
   }
 }
 
+struct ParkedGraphicTrial {
+  enum Phase: Equatable {
+    case idle, selectingLayout, uploading, readyToShow, sending, awaitingObservation, ended
+  }
+
+  private(set) var phase = Phase.idle
+  private(set) var ticket = UUID()
+  private(set) var filename: String?
+  private(set) var mayNeedLayoutRecovery = false
+  private(set) var layoutIsUnknown = false
+
+  mutating func begin() -> UUID {
+    ticket = UUID()
+    phase = .selectingLayout
+    filename = nil
+    return ticket
+  }
+
+  mutating func layoutFinished(ticket: UUID, accepted: Bool, receivedResponse: Bool) -> Bool {
+    guard self.ticket == ticket, phase == .selectingLayout else { return false }
+    if accepted || !receivedResponse { mayNeedLayoutRecovery = true }
+    layoutIsUnknown = !receivedResponse
+    phase = accepted ? .uploading : .ended
+    return true
+  }
+
+  mutating func uploadFinished(ticket: UUID, filename: String?) -> Bool {
+    guard self.ticket == ticket, phase == .uploading else { return false }
+    self.filename = filename
+    phase = filename == nil ? .ended : .readyToShow
+    return true
+  }
+
+  mutating func beginShow() -> String? {
+    guard phase == .readyToShow || phase == .awaitingObservation, let filename else { return nil }
+    phase = .sending
+    return filename
+  }
+
+  mutating func showFinished(ticket: UUID, accepted: Bool) -> Bool {
+    guard self.ticket == ticket, phase == .sending else { return false }
+    phase = accepted ? .awaitingObservation : .readyToShow
+    return true
+  }
+}
+
+private struct ProbeLayoutReply {
+  let response: SDLResponseSnapshot
+  let capabilities: SDLDisplaySnapshot?
+  let receivedResponse: Bool
+}
+
 @MainActor
 final class GraphicsProbe: ObservableObject {
   @Published private(set) var templates: [ProbeTemplate] = []
   @Published private(set) var layout: ProbeTemplate?
   @Published private(set) var isBusy = false
   @Published private(set) var holdsDisplay = false
-  @Published private(set) var uploadedIcons: Set<ProbeIcon> = []
+  @Published private(set) var trial = ParkedGraphicTrial()
+  @Published private(set) var physicalObservation = "Sin observación"
+  @Published private(set) var manualRecovery = "Sin sesión SDL"
   @Published private(set) var hasObservation = false
   @Published private(set) var capabilitySummary = "Sin datos de SYNC"
   @Published private(set) var status = "Conecta SYNC y abre EcoSync."
@@ -206,6 +260,8 @@ final class GraphicsProbe: ObservableObject {
   @Published private(set) var visualUploadMS: Int?
   @Published private(set) var visualReason = "Diseño de texto verificado"
   @Published private(set) var visualCanStart = false
+  var recoverByRegistration: (() -> Bool)?
+  var canRunParkedProbe: Bool { restoreLayout != nil || recoverByRegistration != nil }
   var visualLayoutLabel: String { visualTemplate?.rawValue ?? restoreLayout ?? "Texto de registro" }
 
   private enum VisualTransition { case next, text }
@@ -223,42 +279,37 @@ final class GraphicsProbe: ObservableObject {
   private weak var driving: DrivingScreenPresenter?
   private var blockers: (() -> [String])?
   private var log: ((String) -> Void)?
-  private var original: SDLDisplayCapabilities?
-  private var current: SDLDisplayCapabilities?
+  private var original: SDLDisplaySnapshot?
+  private var current: SDLDisplaySnapshot?
+  private var verifiedTemplates: [ConnectionMode: [Bool: Set<ProbeTemplate>]] = [:]
   private var restoreLayout: String?
-  private var assets: [ProbeIcon: SDLImage] = [:]
-  private var compositeRequest: (lines: [String], image: SDLImage)?
   private var generation = UUID()
   private var showAt: TimeInterval?
   private var lastShow: String?
+  private var textSendsAtProbeStart: Int?
 
   func attach(manager: SDLManager, driving: DrivingScreenPresenter?, mode: ConnectionMode,
-              blockers: @escaping () -> [String], log: @escaping (String) -> Void) {
+              legacy: SDLDisplaySnapshot?, isRPC42: Bool, blockers: @escaping () -> [String], log: @escaping (String) -> Void) {
     detach()
     self.manager = manager
     visualConnectionMode = mode
     self.driving = driving
     self.blockers = blockers
     self.log = log
-    guard let response = manager.registerResponse, let version = response.sdlMsgVersion,
-          version.majorVersion.intValue == 4, version.minorVersion.intValue == 2,
-          let capabilities = response.displayCapabilities else {
+    guard isRPC42, let capabilities = legacy else {
       status = "Esta prueba requiere capacidades de pantalla de RPC 4.2."
       return
     }
     original = capabilities
-    let names = capabilities.templatesAvailable ?? []
+    let names = capabilities.templates
     templates = ProbeTemplate.allCases.filter { names.contains($0.rawValue) }
-    let baseline = manager.configuration.lifecycleConfig.isMedia ? "MEDIA" : "NON-MEDIA"
-    restoreLayout = names.contains(baseline) ? baseline : names.first {
-      $0 == "DEFAULT" || (baseline == "NON-MEDIA" && $0 == "NON_MEDIA")
-    }
+    restoreLayout = Self.advertisedRestore(in: names, isMedia: manager.configuration.lifecycleConfig.isMedia)
+    manualRecovery = restoreLayout.map { "Plantilla anunciada: " + $0 } ?? "Nuevo registro SDL con el mismo perfil"
     describe(capabilities)
     let options = visualOptions
-    visualCanStart = restoreLayout != nil && !options.isEmpty
+    visualCanStart = canRunParkedProbe && !options.isEmpty
     if !visualCanStart {
-      visualReason = restoreLayout == nil ? "Sin plantilla anunciada para volver al texto"
-        : "Sin plantilla compatible con PNG y campo graphic"
+      visualReason = "Confirma primero la flecha PNG del ensayo aislado en la pantalla del Ford"
     } else if let preferredVisual, preferredVisual.mode == mode,
               preferredVisual.isMedia == manager.configuration.lifecycleConfig.isMedia,
               options.contains(preferredVisual.template) {
@@ -299,212 +350,255 @@ final class GraphicsProbe: ObservableObject {
     layout = nil
     holdsDisplay = false
     isBusy = false
-    clearAssets()
+    trial = ParkedGraphicTrial()
+    hasObservation = false
+    showAt = nil
+    lastShow = nil
+    textSendsAtProbeStart = nil
+    physicalObservation = "Sin observación"
+    manualRecovery = "Sin sesión SDL"
     capabilitySummary = "Sin datos de SYNC"
     status = "Conecta SYNC y abre EcoSync."
   }
 
+  static func advertisedRestore(in names: [String], isMedia: Bool) -> String? {
+    let candidates = isMedia ? ["MEDIA", "DEFAULT"] : ["NON-MEDIA", "NON_MEDIA", "DEFAULT"]
+    return candidates.first { names.contains($0) }
+  }
+
   func prepare(_ template: ProbeTemplate) {
-    guard !visualOwnsDisplay, !isBusy, templates.contains(template),
+    guard canRunParkedProbe, !visualOwnsDisplay, !isBusy, !trial.layoutIsUnknown, templates.contains(template),
           let manager = permitted(rpc: .setDisplayLayout) else { return }
-    guard manager.permissionManager.isRPCNameAllowed(.putFile) else {
-      report("PutFile sin permiso SDL."); return
+    guard manager.permissionManager.isRPCNameAllowed(.putFile), manager.permissionManager.isRPCNameAllowed(.show),
+          fileManagerReady(manager) else {
+      report("Prueba retenida: gestor de archivos o permisos PutFile y Show pendientes.")
+      return
     }
     if !holdsDisplay {
       guard driving?.suspendForGraphics() == true else {
-        report("Espera a que termine el envío de texto y vuelve a intentar."); return
-      }
-      holdsDisplay = true
-    }
-    isBusy = true
-    changeLayout(template.rawValue, manager: manager) { [weak self] response in
-      guard let self else { return }
-      guard response?.success.boolValue == true else {
-        if response != nil, self.layout == nil { self.resumeText() }
-        self.isBusy = false
+        report("Espera a que termine el Show de texto y vuelve a intentar.")
         return
       }
-      self.clearAssets()
-      self.layout = template
-      let reported = (response as? SDLSetDisplayLayoutResponse)?.displayCapabilities
-      self.current = reported ?? self.original
-      if reported == nil { self.report("SetDisplayLayout no devolvió capacidades. Se usan las del registro para el PNG.") }
-      guard let current = self.current else { self.isBusy = false; return }
-      self.describe(current)
-      guard self.acceptsPNG(current) else {
-        self.report("El campo graphic no anunció GRAPHIC_PNG."); self.isBusy = false; return
-      }
-      self.uploadIcons(ProbeIcon.allCases[...], size: ProbeArt.size(advertised: self.resolution(current), composite: false))
+      holdsDisplay = true
+      textSendsAtProbeStart = driving?.showStatus.sent
+    }
+    isBusy = true
+    hasObservation = false
+    physicalObservation = "Sin observación"
+    let ticket = trial.begin()
+    report("El presentador de conducción cede la pantalla. Solo se enviará el PNG de prueba.")
+    let operation = startVisualRPC(timeout: 12) { [weak self] in
+      self?.layoutFinished(template, ticket: ticket, reply: nil)
+    }
+    changeLayout(template.rawValue, manager: manager) { [weak self] reply in
+      guard let self, self.endVisualRPC(operation) else { return }
+      self.layoutFinished(template, ticket: ticket, reply: reply)
     }
   }
 
-  func show(_ icon: ProbeIcon, withText: Bool) {
-    guard !visualOwnsDisplay, !isBusy, let image = assets[icon] else { return }
-    sendShow(image, label: icon.rawValue, withText: withText)
-  }
-
-  func showComposite() {
-    guard !visualOwnsDisplay, !isBusy, layout != nil, let current, let driving else { return }
-    guard acceptsPNG(current) else { report("El campo graphic no anunció GRAPHIC_PNG."); return }
-    guard permitted(rpc: .show) != nil else { return }
-    let navigation = driving.navigation
-    let maneuver = [navigation.distance, navigation.maneuver?.rawValue].compactMap { $0 }.joined(separator: " | ")
-    let lines = [
-      maneuver.isEmpty ? navigation.status.rawValue : maneuver,
-      (navigation.isSimulated ? "SIM " : "") + (navigation.street ?? "Sin calle"),
-      (driving.mediaSource == .demo ? "Demo " : "") + (driving.media.title ?? "Sin pista"),
-      driving.media.artist ?? "Sin artista"
-    ]
-    if let compositeRequest, compositeRequest.lines == lines {
-      sendShow(compositeRequest.image, label: "Compuesto", withText: false)
+  private func layoutFinished(_ template: ProbeTemplate, ticket: UUID, reply: ProbeLayoutReply?) {
+    let accepted = reply?.response.accepted == true
+    guard trial.layoutFinished(ticket: ticket, accepted: accepted, receivedResponse: reply?.receivedResponse == true) else { return }
+    guard accepted else {
+      isBusy = false
+      if !trial.mayNeedLayoutRecovery { resumeText() }
+      report(reply?.receivedResponse == true ? "Cambio de plantilla rechazado. No se envió el PNG."
+             : "No llegó respuesta de plantilla. Usa Restaurar solo texto.")
       return
     }
-    guard let manager = permitted(rpc: .putFile) else { return }
-    let size = ProbeArt.size(advertised: resolution(current), composite: true)
-    isBusy = true
-    upload(ProbeArt.composite(lines, size: size), label: "Compuesto", manager: manager) { [weak self] image in
-      guard let self else { return }
-      self.isBusy = false
-      guard let image else { return }
-      self.compositeRequest = (lines, image)
-      self.sendShow(image, label: "Compuesto", withText: false)
+    layout = template
+    current = reply?.capabilities ?? original
+    if let reported = reply?.capabilities {
+      describe(reported)
+      report("Capacidades devueltas por SetDisplayLayout · " + capabilitySummary)
+    } else {
+      report("SetDisplayLayout omitió capacidades. Se consulta el anuncio de registro.")
     }
+    guard let current, current.supportsPNG else {
+      _ = trial.uploadFinished(ticket: ticket, filename: nil)
+      isBusy = false
+      report("El campo graphic no admite PNG dinámico en esta plantilla.")
+      return
+    }
+    uploadTestArrow(ticket: ticket)
+  }
+
+  static func testArrowPNG() -> Data? {
+    let side = 185
+    let image = ProbeArt.icon(.left, size: CGSize(width: side, height: side))
+    guard image.cgImage?.width == side, image.cgImage?.height == side, let png = image.pngData(),
+          png.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]), png.count < 48_000 else { return nil }
+    return png
+  }
+
+  private func uploadTestArrow(ticket: UUID) {
+    guard let manager = permitted(rpc: .putFile), fileManagerReady(manager), let png = Self.testArrowPNG() else {
+      _ = trial.uploadFinished(ticket: ticket, filename: nil)
+      isBusy = false
+      report("No se pudo preparar la carga: revisa PNG, gestor de archivos y permiso PutFile.")
+      return
+    }
+    let name = "eco-left-" + UUID().uuidString.lowercased() + ".png"
+    let request = SDLPutFile(fileName: name, fileType: .PNG, persistentFile: false)
+    request.bulkData = png
+    report("PutFile: \(name) · DYNAMIC · GRAPHIC_PNG 185 × 185 px · \(png.count) B.")
+    let started = ProcessInfo.processInfo.systemUptime
+    let operation = startVisualRPC(timeout: 12) { [weak self] in
+      self?.visualUploadMS = self?.elapsed(started)
+      self?.finishTestUpload(ticket: ticket, filename: nil, detail: "PutFile sin respuesta. Show no enviado.")
+    }
+    manager.send(request: request) { [weak self] originalRequest, reply, error in
+      let response = SDLResponseSnapshot(reply, error: error)
+      let available = (reply as? SDLPutFileResponse)?.spaceAvailable?.stringValue ?? "sin anuncio"
+      let matches = (originalRequest as? SDLPutFile)?.sdlFileName == name
+      DispatchQueue.main.async {
+        guard let self, self.endVisualRPC(operation) else { return }
+        let uploaded = response.accepted && matches ? name : nil
+        self.visualUploadMS = self.elapsed(started)
+        self.finishTestUpload(ticket: ticket, filename: uploaded,
+                              detail: "PutFile: \(response.description) · archivo=\(name) · referencia correlacionada=\(matches) · almacenamiento=\(available) B · \(self.elapsed(started)) ms.")
+      }
+    }
+  }
+
+  private func finishTestUpload(ticket: UUID, filename: String?, detail: String) {
+    guard trial.uploadFinished(ticket: ticket, filename: filename) else { return }
+    isBusy = false
+    visualUploadStatus = filename == nil ? "Carga fallida" : "Carga aceptada"
+    report(detail + (filename == nil ? " Show no enviado." : " Pulsa Enviar flecha a SYNC."))
+  }
+
+  func showTestArrow() {
+    guard !isBusy, holdsDisplay, let layout, trial.filename != nil,
+          let manager = permitted(rpc: .show) else { return }
+    guard driving?.reserveGraphicsShow() == true else {
+      report("Show retenido: espera cuatro segundos y verifica que la prueba conserva la pantalla.")
+      return
+    }
+    guard let name = trial.beginShow() else { return }
+    let ticket = trial.ticket
+    let request = SDLShow()
+    request.graphic = SDLImage(name: name, ofType: .dynamic, isTemplate: false)
+    isBusy = true
+    hasObservation = false
+    let started = ProcessInfo.processInfo.systemUptime
+    showAt = started
+    lastShow = layout.rawValue + " / " + name
+    report("Show mínimo · \(layout.rawValue) · graphic.value=\(name) · imageType=DYNAMIC · isTemplate=false · texto omitido.")
+    let operation = startVisualRPC(timeout: 20) { [weak self] in
+      self?.finishTestShow(ticket: ticket, accepted: false, message: "Show sin respuesta a tiempo.")
+    }
+    manager.send(request: request) { [weak self] _, response, error in
+      let reply = SDLResponseSnapshot(response, error: error)
+      DispatchQueue.main.async {
+        guard let self, self.endVisualRPC(operation) else { return }
+        self.finishTestShow(ticket: ticket, accepted: reply.accepted,
+                            message: "Show: \(reply.description) · \(self.elapsed(started)) ms.")
+      }
+    }
+  }
+
+  private func finishTestShow(ticket: UUID, accepted: Bool, message: String) {
+    guard trial.showFinished(ticket: ticket, accepted: accepted) else { return }
+    isBusy = false
+    hasObservation = accepted
+    report(message + " " + presenterOwnership + " "
+           + (accepted ? "Confirma si la flecha se ve físicamente." : "Flecha sin aceptación."))
+  }
+
+  func observe(_ visible: Bool) {
+    guard hasObservation, let layout, let showAt, let lastShow else { return }
+    hasObservation = false
+    physicalObservation = visible ? "Flecha visible según el usuario" : "Flecha no visible según el usuario"
+    if let mode = visualConnectionMode, let manager {
+      let isMedia = manager.configuration.lifecycleConfig.isMedia
+      if visible {
+        verifiedTemplates[mode, default: [:]][isMedia, default: []].insert(layout)
+      } else {
+        verifiedTemplates[mode, default: [:]][isMedia, default: []].remove(layout)
+        if preferredVisual?.template == layout { preferredVisual = nil }
+      }
+      visualCanStart = canRunParkedProbe && !visualOptions.isEmpty
+      visualReason = visualCanStart ? "Flecha confirmada. Disponible el diseño visual de la plantilla probada."
+        : "Confirma una flecha visible para habilitar el diseño visual."
+    }
+    report("\(physicalObservation) · \(lastShow) · \(elapsed(showAt)) ms hasta la observación. " + presenterOwnership)
+  }
+
+  private var presenterOwnership: String {
+    guard let driving, let before = textSendsAtProbeStart else { return "Sin datos de propiedad del presentador." }
+    return "Presentador suspendido=\(driving.graphicsOwnsDisplay). Show del presentador durante la prueba=\(max(0, driving.showStatus.sent - before))."
   }
 
   func restore() {
     guard !visualOwnsDisplay, holdsDisplay, !isBusy else { return }
-    guard let restoreLayout else {
-      report("SYNC no anunció una plantilla de retorno. Desconecta y registra EcoSync de nuevo para volver al texto.")
+    guard trial.mayNeedLayoutRecovery else { resumeText(); return }
+    guard !trial.layoutIsUnknown, let restoreLayout, let manager = permitted(rpc: .setDisplayLayout) else {
+      restoreRegistrationDefault()
       return
     }
-    guard let manager = permitted(rpc: .setDisplayLayout) else { return }
     isBusy = true
-    changeLayout(restoreLayout, manager: manager) { [weak self] response in
-      guard let self else { return }
+    let operation = startVisualRPC(timeout: 12) { [weak self] in
+      self?.isBusy = false
+      self?.restoreRegistrationDefault()
+    }
+    changeLayout(restoreLayout, manager: manager) { [weak self] reply in
+      guard let self, self.endVisualRPC(operation) else { return }
       self.isBusy = false
-      if response?.success.boolValue == true { self.resumeText() }
+      if reply?.response.accepted == true { self.resumeText() }
+      else { self.restoreRegistrationDefault() }
     }
   }
 
-  func observe(_ visible: Bool) {
-    guard hasObservation, let showAt, let lastShow else { return }
-    hasObservation = false
-    report("Observación manual · \(lastShow): \(visible ? "visible" : "sin imagen visible") después de \(elapsed(showAt)) ms.")
+  private func restoreRegistrationDefault() {
+    preferredVisual = nil
+    report("Restauración: se cierra la sesión SDL y se repite el registro con el mismo perfil.")
+    if recoverByRegistration?() != true {
+      report("No se pudo iniciar el nuevo registro. Mantén EcoSync estacionado y reconecta.")
+    }
   }
 
-  private func changeLayout(_ name: String, manager: SDLManager, completion: @escaping (SDLRPCResponse?) -> Void) {
+  private func changeLayout(_ name: String, manager: SDLManager, completion: @escaping (ProbeLayoutReply?) -> Void) {
     let token = generation
     let started = ProcessInfo.processInfo.systemUptime
     let request = SDLSetDisplayLayout(layout: name)
     report("SetDisplayLayout \(name) enviado.")
     manager.send(request: request) { [weak self] _, response, error in
+      let capabilities = (response as? SDLSetDisplayLayoutResponse)?.displayCapabilities.map { SDLDisplaySnapshot(legacy: $0) }
+      let result = ProbeLayoutReply(response: SDLResponseSnapshot(response, error: error),
+                                    capabilities: capabilities, receivedResponse: response != nil)
       DispatchQueue.main.async {
         guard let self, token == self.generation else { return }
-        self.report("SetDisplayLayout \(name): \(self.result(response, error)) en \(self.elapsed(started)) ms.")
-        completion(response)
+        self.report("SetDisplayLayout \(name): \(result.response.description) · \(self.elapsed(started)) ms.")
+        completion(result)
       }
     }
   }
 
-  private func uploadIcons(_ icons: ArraySlice<ProbeIcon>, size: CGSize) {
-    guard let icon = icons.first else {
-      isBusy = false
-      report("Preparación terminada: \(assets.count) de \(ProbeIcon.allCases.count) PNG cargados.")
-      return
-    }
-    guard let manager = permitted(rpc: .putFile) else { isBusy = false; return }
-    upload(ProbeArt.icon(icon, size: size), label: icon.rawValue, manager: manager) { [weak self] image in
-      guard let self else { return }
-      if let image {
-        self.assets[icon] = image
-        self.uploadedIcons.insert(icon)
-      }
-      self.uploadIcons(icons.dropFirst(), size: size)
-    }
-  }
-
-  private func upload(_ image: UIImage, label: String, manager: SDLManager, name fixedName: String? = nil,
-                      overwrite: Bool = false, completion: @escaping (SDLImage?) -> Void) {
-    let name = fixedName ?? "gfx-" + UUID().uuidString
-    let artwork = SDLArtwork(image: image, name: name, persistent: false, as: .PNG)
-    artwork.overwrite = overwrite
-    let dimensions = "\(Int(image.size.width)) × \(Int(image.size.height))"
-    let bytes = artwork.data.count
-    let imageName = artwork.imageRPC.value
+  private func upload(_ image: UIImage, manager: SDLManager, name: String, completion: @escaping (SDLImage?) -> Void) {
+    guard fileManagerReady(manager), let png = image.pngData() else { completion(nil); return }
+    let file = SDLFile(data: png, name: name, fileExtension: "png", persistent: false)
+    file.overwrite = true
     let started = ProcessInfo.processInfo.systemUptime
     let token = generation
-    manager.fileManager.upload(artwork: artwork) { [weak self] success, _, available, error in
+    manager.fileManager.upload(file: file) { [weak self] success, available, error in
       DispatchQueue.main.async {
         guard let self, token == self.generation else { return }
         let outcome = success ? "aceptado" : self.errorDescription(error)
-        self.report("PutFile \(label) · PNG \(dimensions), \(bytes) B: \(outcome) en \(self.elapsed(started)) ms. Disponible: \(available) B.")
-        completion(success ? SDLImage(name: imageName, isTemplate: false) : nil)
-      }
-    }
-  }
-
-  private func sendShow(_ image: SDLImage, label: String, withText: Bool) {
-    guard let layout, let manager = permitted(rpc: .show) else { return }
-    guard driving?.reserveGraphicsShow() == true else {
-      report("Espera cuatro segundos entre solicitudes Show de texto o gráficos."); return
-    }
-    let request = SDLShow()
-    request.graphic = image
-    if layout != .largeGraphic {
-      let advertised = current?.textFields ?? []
-      let lines = withText ? driving?.preview?.lines ?? [] : []
-      let values = Dictionary(uniqueKeysWithValues: lines.map { ($0.id, $0.text) })
-      for field in advertised {
-        let width = field.width.intValue
-        let encoding: DrivingTextField.Encoding = field.characterSet == .utf8 ? .utf8
-          : field.characterSet == .iso88591 ? .latin1 : .ascii
-        func text(_ number: Int) -> String {
-          DrivingTextField(number: number, width: width, encoding: encoding).fit(values[number] ?? "")
-        }
-        switch field.name {
-        case .mainField1: request.mainField1 = text(1)
-        case .mainField2: request.mainField2 = text(2)
-        case .mainField3: request.mainField3 = text(3)
-        case .mainField4: request.mainField4 = text(4)
-        default: break
-        }
-      }
-    }
-    isBusy = true
-    hasObservation = false
-    let started = ProcessInfo.processInfo.systemUptime
-    showAt = started
-    lastShow = "\(layout.rawValue) / \(label)"
-    let textCount = [request.mainField1, request.mainField2, request.mainField3, request.mainField4]
-      .compactMap { $0 }.filter { !$0.isEmpty }.count
-    report("Show \(layout.rawValue) / \(label) enviado con \(textCount) campos de texto.")
-    let token = generation
-    manager.send(request: request) { [weak self] _, response, error in
-      DispatchQueue.main.async {
-        guard let self, token == self.generation else { return }
-        self.isBusy = false
-        self.hasObservation = true
-        self.report("Show \(layout.rawValue) / \(label): \(self.result(response, error)) en \(self.elapsed(started)) ms.")
+        self.report("PutFile diseño · \(name) · PNG \(Int(image.size.width)) × \(Int(image.size.height)) · \(png.count) B: \(outcome) · \(self.elapsed(started)) ms · almacenamiento=\(available) B.")
+        completion(success ? SDLImage(name: name, ofType: .dynamic, isTemplate: false) : nil)
       }
     }
   }
 
   private func resumeText() {
-    clearAssets()
+    trial = ParkedGraphicTrial()
     current = nil
     layout = nil
     holdsDisplay = false
+    hasObservation = false
     driving?.resumeAfterGraphics()
     report("Pantalla de texto reanudada.")
-  }
-
-  private func clearAssets() {
-    assets = [:]
-    compositeRequest = nil
-    uploadedIcons = []
-    hasObservation = false
-    showAt = nil
-    lastShow = nil
   }
 
   private func permitted(rpc: SDLRPCFunctionName) -> SDLManager? {
@@ -517,34 +611,25 @@ final class GraphicsProbe: ObservableObject {
     return manager
   }
 
-  private func graphic(_ capabilities: SDLDisplayCapabilities) -> SDLImageField? {
-    capabilities.imageFields?.first { $0.name == .graphic }
+  private func fileManagerReady(_ manager: SDLManager) -> Bool {
+    guard let fileManager = manager.fileManager as SDLFileManager? else {
+      report("Gestor de archivos SDL no disponible.")
+      return false
+    }
+    report("Gestor de archivos SDL · estado=\(fileManager.currentState) · suspendido=\(fileManager.suspended) · almacenamiento registrado=\(fileManager.bytesAvailable) B.")
+    return fileManager.currentState == "Ready" && !fileManager.suspended
   }
 
-  private func acceptsPNG(_ capabilities: SDLDisplayCapabilities) -> Bool {
-    capabilities.graphicSupported.boolValue && (graphic(capabilities)?.imageTypeSupported.contains { $0.rawValue.rawValue == "GRAPHIC_PNG" } == true)
-  }
-
-  private func resolution(_ capabilities: SDLDisplayCapabilities) -> CGSize? {
-    guard let resolution = graphic(capabilities)?.imageResolution else { return nil }
-    return CGSize(width: resolution.resolutionWidth.intValue, height: resolution.resolutionHeight.intValue)
-  }
-
-  private func describe(_ capabilities: SDLDisplayCapabilities) {
-    let dimensions = resolution(capabilities).map { "\(Int($0.width)) × \(Int($0.height)) px" } ?? "dimensiones sin anuncio"
-    let formats = graphic(capabilities)?.imageTypeSupported.map { $0.rawValue.rawValue }.joined(separator: ", ") ?? "sin formatos"
-    let types = capabilities.graphicSupported.boolValue ? "STATIC / DYNAMIC" : "DYNAMIC sin anuncio"
+  private func describe(_ capabilities: SDLDisplaySnapshot) {
+    let dimensions = capabilities.graphicSize.map { "\(Int($0.width)) × \(Int($0.height)) px" } ?? "dimensiones sin anuncio"
+    let formats = capabilities.graphicFormats.isEmpty ? "sin formatos" : capabilities.graphicFormats.joined(separator: ", ")
+    let types = capabilities.imageTypes.joined(separator: " / ")
     capabilitySummary = "graphic: \(dimensions) · \(formats) · \(types)"
     log?(capabilitySummary)
   }
 
   private func elapsed(_ start: TimeInterval) -> Int {
     Int((ProcessInfo.processInfo.systemUptime - start) * 1_000)
-  }
-
-  private func result(_ response: SDLRPCResponse?, _ error: Error?) -> String {
-    guard let response else { return errorDescription(error) }
-    return "\(response.success.boolValue ? "aceptado" : "rechazado") (\(response.resultCode.rawValue.rawValue))"
   }
 
   private func errorDescription(_ error: Error?) -> String {
@@ -560,9 +645,10 @@ final class GraphicsProbe: ObservableObject {
 
 extension GraphicsProbe {
   private var visualOptions: [ProbeTemplate] {
-    guard let original else { return [] }
-    return DrivingVisualMode.candidates(templates: templates, pngSupported: acceptsPNG(original),
-                                        size: resolution(original))
+    guard let original, let mode = visualConnectionMode, let manager else { return [] }
+    let confirmed = verifiedTemplates[mode]?[manager.configuration.lifecycleConfig.isMedia] ?? []
+    return DrivingVisualMode.candidates(templates: templates.filter(confirmed.contains),
+                                        pngSupported: original.supportsPNG, size: original.graphicSize)
   }
 
   func startVisual() {
@@ -604,10 +690,16 @@ extension GraphicsProbe {
   }
 
   func advanceVisualTransition() {
-    guard let transition = visualTransition, !isBusy, visualRPC == nil,
-          let manager, let driving, blockers?().isEmpty == true,
-          manager.permissionManager.isRPCNameAllowed(.setDisplayLayout),
-          driving.suspendForGraphics() else { return }
+    guard let transition = visualTransition, !isBusy, visualRPC == nil, let manager, let driving else { return }
+    let returning = transition == .text || visualCandidates.isEmpty
+    let layoutAllowed = blockers?().isEmpty == true && manager.permissionManager.isRPCNameAllowed(.setDisplayLayout)
+    if returning, !visualRestoreRequired || restoreLayout == nil || !layoutAllowed {
+      guard driving.suspendForGraphics() else { return }
+      visualTransition = nil
+      if visualRestoreRequired { restoreRegistrationDefault() } else { finishVisualTextRestore() }
+      return
+    }
+    guard layoutAllowed, driving.suspendForGraphics() else { return }
     visualTransition = nil
     let target: ProbeTemplate?
     switch transition {
@@ -626,7 +718,7 @@ extension GraphicsProbe {
       return
     }
     guard let name = target?.rawValue ?? restoreLayout else {
-      visualReason = "Reconecta para recuperar la pantalla de texto"
+      restoreRegistrationDefault()
       return
     }
     isBusy = true
@@ -640,24 +732,24 @@ extension GraphicsProbe {
     }
   }
 
-  private func finishVisualLayout(_ target: ProbeTemplate?, response: SDLRPCResponse?) {
+  private func finishVisualLayout(_ target: ProbeTemplate?, response: ProbeLayoutReply?) {
     isBusy = false
     guard let target else {
-      if response?.success.boolValue == true {
+      if response?.response.accepted == true {
         finishVisualTextRestore()
       } else {
         visualTransition = nil
-        visualReason = "SYNC no confirmó el regreso a texto. Reconecta EcoSync."
+        restoreRegistrationDefault()
       }
       return
     }
 
-    if response == nil || response?.success.boolValue == true { visualRestoreRequired = true }
-    if response?.success.boolValue == true, let caps = (response as? SDLSetDisplayLayoutResponse)?.displayCapabilities ?? original,
-       acceptsPNG(caps) {
-      let fields = SmartDeviceLinkSession.drivingFields(from: caps.textFields)
+    if response?.receivedResponse != true || response?.response.accepted == true { visualRestoreRequired = true }
+    if response?.response.accepted == true, let caps = response?.capabilities ?? original,
+       caps.supportsPNG {
+      let fields = caps.textFields
       let composite = target == .largeGraphic
-      let size = resolution(caps)
+      let size = caps.graphicSize
       if composite ? DrivingVisualMode.compositeFits(size)
         : fields.filter({ $0.width >= 13 }).count >= 3 {
         current = caps
@@ -675,7 +767,12 @@ extension GraphicsProbe {
     }
     visualReason = "SYNC no confirmó " + target.rawValue + " con los campos necesarios"
     // A missing response leaves the active layout unknown. Restore before trying more graphics.
-    if response == nil { visualCandidates = [] }
+    if response?.receivedResponse != true {
+      visualCandidates = []
+      visualTransition = nil
+      restoreRegistrationDefault()
+      return
+    }
     visualTransition = .next
     advanceVisualTransition()
   }
@@ -702,11 +799,11 @@ extension GraphicsProbe {
     switch artwork {
     case .icon(let value):
       if let cached = visualIconCache[value] { completion(cached); return }
-      image = ProbeArt.drivingIcon(value, size: ProbeArt.size(advertised: resolution(current), composite: false))
+      image = ProbeArt.drivingIcon(value, size: ProbeArt.size(advertised: current.graphicSize, composite: false))
       name = "eco-driving-icon-" + value.rawValue
       icon = value
     case .panel(let content):
-      image = ProbeArt.dashboard(content, size: ProbeArt.size(advertised: resolution(current), composite: true))
+      image = ProbeArt.dashboard(content, size: ProbeArt.size(advertised: current.graphicSize, composite: true))
       visualSlot = (visualSlot + 1) % 3
       name = "eco-driving-panel-" + String(visualSlot)
       icon = nil
@@ -718,7 +815,7 @@ extension GraphicsProbe {
       self?.visualUploadMS = self?.elapsed(started)
       completion(nil)
     }
-    upload(image, label: "diseño visual", manager: manager, name: name, overwrite: true) { [weak self] result in
+    upload(image, manager: manager, name: name) { [weak self] result in
       guard let self, self.endVisualRPC(token) else { return }
       self.visualUploadStatus = result == nil ? "Carga rechazada" : "Carga aceptada"
       self.visualUploadMS = self.elapsed(started)

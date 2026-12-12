@@ -10,6 +10,64 @@ final class DrivingScreenTests: XCTestCase {
     hmi: .init(level: "FULL", context: "MAIN"), showAllowed: true
   )
 
+  func testMinimumPNGAndRegistrationRecoveryUseOnlyAdvertisedNames() throws {
+    let png = try XCTUnwrap(GraphicsProbe.testArrowPNG())
+    XCTAssertEqual(Array(png.prefix(8)), [137, 80, 78, 71, 13, 10, 26, 10])
+    XCTAssertEqual(Array(png[16..<24]), [0, 0, 0, 185, 0, 0, 0, 185])
+    XCTAssertNil(GraphicsProbe.advertisedRestore(in: ["GRAPHIC_WITH_TEXT", "LARGE_GRAPHIC_ONLY"], isMedia: false))
+    XCTAssertEqual(GraphicsProbe.advertisedRestore(in: ["NON_MEDIA", "GRAPHIC_WITH_TEXT"], isMedia: false), "NON_MEDIA")
+    XCTAssertNil(GraphicsProbe.advertisedRestore(in: ["NON-MEDIA"], isMedia: true))
+  }
+
+  func testIsolatedGraphicDoesNotShowAfterLayoutRejectionOrFailedUpload() {
+    var trial = ParkedGraphicTrial()
+    let rejected = trial.begin()
+    XCTAssertTrue(trial.layoutFinished(ticket: rejected, accepted: false, receivedResponse: true))
+    XCTAssertFalse(trial.mayNeedLayoutRecovery)
+    XCTAssertNil(trial.beginShow())
+
+    let failedUpload = trial.begin()
+    XCTAssertTrue(trial.layoutFinished(ticket: failedUpload, accepted: true, receivedResponse: true))
+    XCTAssertTrue(trial.mayNeedLayoutRecovery)
+    XCTAssertTrue(trial.uploadFinished(ticket: failedUpload, filename: nil))
+    XCTAssertNil(trial.beginShow())
+  }
+
+  func testDisconnectedTrialRejectsStaleUploadAndShowCallbacks() {
+    var trial = ParkedGraphicTrial()
+    let disconnected = trial.begin()
+    XCTAssertTrue(trial.layoutFinished(ticket: disconnected, accepted: true, receivedResponse: true))
+    trial = ParkedGraphicTrial()
+    let replacement = trial.begin()
+    XCTAssertTrue(trial.layoutFinished(ticket: replacement, accepted: true, receivedResponse: true))
+    XCTAssertFalse(trial.uploadFinished(ticket: disconnected, filename: "old.png"))
+    XCTAssertNil(trial.beginShow())
+    XCTAssertTrue(trial.uploadFinished(ticket: replacement, filename: "exact.png"))
+    XCTAssertEqual(trial.beginShow(), "exact.png")
+    XCTAssertFalse(trial.showFinished(ticket: disconnected, accepted: true))
+    XCTAssertTrue(trial.showFinished(ticket: replacement, accepted: true))
+    XCTAssertEqual(trial.phase, .awaitingObservation)
+  }
+
+  func testUnknownLayoutStateRequiresRecoveryAndPresenterKeepsNewTextPending() {
+    var trial = ParkedGraphicTrial()
+    let ticket = trial.begin()
+    XCTAssertTrue(trial.layoutFinished(ticket: ticket, accepted: false, receivedResponse: false))
+    XCTAssertTrue(trial.mayNeedLayoutRecovery)
+    XCTAssertTrue(trial.layoutIsUnknown)
+    let presenter = DrivingScreenPresenter(interval: 0)
+    var frames = 0
+    presenter.connect { _, done in frames += 1; done(nil) }
+    presenter.updateDisplay(activeDisplay)
+    XCTAssertTrue(presenter.suspendForGraphics())
+    XCTAssertTrue(presenter.graphicsOwnsDisplay)
+    presenter.nextTrack()
+    presenter.updateDisplay(activeDisplay)
+    XCTAssertEqual(frames, 1)
+    presenter.disconnect()
+    XCTAssertFalse(presenter.graphicsOwnsDisplay)
+  }
+
   func testDashboardHasDistinctManeuversAndMusicNotePNG() throws {
     let maneuvers: [Maneuver?] = [.straight, .slightLeft, .left, .slightRight, .right, .uTurn, .arrival, nil]
     let size = CGSize(width: 80, height: 80)

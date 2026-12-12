@@ -115,6 +115,45 @@ final class ConnectionServiceTests: XCTestCase {
     XCTAssertTrue(session.didStop)
   }
 
+  func testGraphicsRecoveryWaitsForStopAndReregistersSameConfiguration() {
+    let previous = TestSession()
+    let replacement = TestSession()
+    let service = ConnectionService(supportsAccessory: true) { previous.didStop ? replacement : previous }
+    service.connect(mode: .vehicle, host: "", port: "", appID: "1234")
+    XCTAssertFalse(service.restoreRegistrationDefault())
+    previous.register()
+    XCTAssertTrue(service.restoreRegistrationDefault())
+    XCTAssertFalse(service.restoreRegistrationDefault())
+    XCTAssertEqual(replacement.startCount, 0)
+    previous.emit(.registrationRejected("DISALLOWED"))
+    XCTAssertEqual(service.state, .disconnected)
+    previous.finishStopping()
+    XCTAssertEqual(replacement.startCount, 1)
+    guard case .vehicle("1234", .standard)? = replacement.configuration else {
+      return XCTFail("Expected the same vehicle ID and profile")
+    }
+    replacement.register()
+    XCTAssertEqual(service.registration, .accepted)
+  }
+
+  func testMediaStagesDistinguishLocalPolicyAndPostRegistration() {
+    let music = MusicPlaybackStub(access: .authorized)
+    let session = TestSession()
+    let service = ConnectionService(supportsAccessory: true, appleMusicClient: music) { session }
+    service.connect(mode: .vehicle, host: "", port: "", appID: "1234", profile: .media)
+    XCTAssertEqual(service.mediaStage, .musicAuthorizationRequired)
+    service.driving.selectMedia(.appleMusic)
+    service.connect(mode: .vehicle, host: "", port: "", appID: "1234", profile: .media)
+    XCTAssertEqual(service.mediaStage, .waitingForTransport)
+    session.emit(.transportConnected)
+    XCTAssertEqual(service.mediaStage, .transportOpen)
+    session.emit(.registering)
+    XCTAssertEqual(service.mediaStage, .waitingForRegistration)
+    session.emit(.registrationRejected("DISALLOWED"))
+    XCTAssertEqual(service.mediaStage, .policyRejected)
+    XCTAssertEqual(service.registration, .rejected)
+  }
+
   func testChangingToMediaRequiresAuthorizationAndCloseCompletion() {
     let client = MusicPlaybackStub(access: .authorized)
     let original = TestSession()

@@ -443,6 +443,8 @@ final class DrivingScreenPresenter: ObservableObject {
     return true
   }
 
+  var graphicsOwnsDisplay: Bool { graphicsSuspended && sender != nil }
+
   func reserveGraphicsShow() -> Bool {
     let time = now()
     guard graphicsSuspended, inFlight == nil,

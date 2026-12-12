@@ -77,6 +77,9 @@ struct DiagnosticsView: View {
           LabeledContent("Transporte", value: (connection.mode ?? mode).transport)
           LabeledContent("Registro SDL", value: connection.registration.rawValue)
           LabeledContent("Perfil SDL", value: connection.registrationProfile.rawValue)
+          if connection.registrationProfile == .media {
+            LabeledContent("Etapa MEDIA", value: connection.mediaStage.rawValue)
+          }
           LabeledContent("Ruta de audio iOS", value: connection.iosAudioRoute)
           LabeledContent("Último error", value: connection.lastError ?? "Ninguno")
         }

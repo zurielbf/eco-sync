@@ -41,6 +41,24 @@ enum ConnectionConfiguration {
   }
 }
 
+enum MediaDiagnosticStage: String {
+  case idle = "Sin diagnóstico MEDIA"
+  case musicAuthorizationRequired = "Bloqueo local: selección o permiso de Apple Music"
+  case waitingForTransport = "Esperando transporte"
+  case transportOpen = "Transporte abierto; esperando servicio RPC"
+  case waitingForRegistration = "Esperando respuesta de registro"
+  case registrationAccepted = "Registro aceptado; esperando preparación SDL"
+  case registrationRejected = "Registro rechazado por el sistema"
+  case policyRejected = "Registro rechazado por política SDL"
+  case registeredWaitingForHMI = "Registrado; esperando pantalla activa en SYNC"
+  case registeredDisplayPolicy = "Registrado; Show sin permiso SDL"
+  case registeredWaitingForAudio = "Registrado; SDL todavía no informa audio audible"
+  case registeredSDLAudible = "Registrado; SDL informa audio audible"
+  case startupFailed = "Falló la preparación después del registro"
+  case transportFailed = "No se estableció o se perdió el transporte"
+  case registrationIncomplete = "Servicio RPC o registro incompleto"
+}
+
 enum ConnectionState: String {
   case idle = "En reposo"
   case waitingForEmulator = "Esperando al emulador"
@@ -75,11 +93,13 @@ enum SessionEvent {
   case transportConnected
   case registering
   case registrationAccepted(String)
+  case ready
   case registrationRejected(String)
   case disconnected
   case failed(String)
   case transportIssue(String)
   case capabilities([DiagnosticField])
+  case mediaStage(MediaDiagnosticStage)
   case diagnostic(String)
 }
 
@@ -107,6 +127,7 @@ final class ConnectionService: ObservableObject {
   @Published private(set) var isActive = false
   @Published private(set) var isClosing = false
   @Published private(set) var registrationProfile = SDLRegistrationProfile.standard
+  @Published private(set) var mediaStage = MediaDiagnosticStage.idle
   @Published private(set) var iosAudioRoute = "Sin datos"
 
   let driving: DrivingScreenPresenter
@@ -125,6 +146,7 @@ final class ConnectionService: ObservableObject {
   }()
   private let logLimit = 100
   private var session: (any SDLSession)?
+  private var activeConfiguration: ConnectionConfiguration?
   private var sessionID: UUID?
   private var timeoutTask: Task<Void, Never>?
   private var routeObservation: AnyCancellable?
@@ -139,6 +161,7 @@ final class ConnectionService: ObservableObject {
     self.supportsAccessory = supportsAccessory
     self.makeSession = makeSession
     driving = DrivingScreenPresenter(navigationSource: .live, appleMusicClient: appleMusicClient)
+    graphicsProbe.recoverByRegistration = { [weak self] in self?.restoreRegistrationDefault() ?? false }
   }
 
   func connect(
@@ -147,6 +170,8 @@ final class ConnectionService: ObservableObject {
   ) {
     guard !isActive, !isClosing else { return }
     self.mode = mode
+    registrationProfile = mode == .vehicle ? profile : .standard
+    mediaStage = .idle
     lastError = nil
     registration = .idle
     capabilities = []
@@ -172,6 +197,7 @@ final class ConnectionService: ObservableObject {
         return
       }
       guard profile != .media || driving.hasAuthorizedMusic else {
+        setMediaStage(.musicAuthorizationRequired)
         fail("Elige Apple Music y autoriza el acceso antes de registrar EcoSync como MEDIA.")
         return
       }
@@ -218,10 +244,12 @@ final class ConnectionService: ObservableObject {
   private func begin(_ configuration: ConnectionConfiguration) {
     let id = UUID()
     let session = makeSession()
+    activeConfiguration = configuration
     self.session = session
     sessionID = id
     isActive = true
     registrationProfile = configuration.profile
+    setMediaStage(.waitingForTransport)
     let waiting: ConnectionState = configuration.mode == .vehicle ? .waitingForAccessory : .waitingForEmulator
     transition(waiting, "Inició la prueba por \(configuration.mode.transport).")
     scheduleTimeout(for: id)
@@ -233,34 +261,66 @@ final class ConnectionService: ObservableObject {
     }
   }
 
+  @discardableResult
+  func restoreRegistrationDefault() -> Bool {
+    guard isActive, !isClosing, registration == .accepted, let configuration = activeConfiguration else { return false }
+    clearRegistrationForRecovery()
+    closeSession { [weak self] in self?.begin(configuration) }
+    return true
+  }
+
+  private func clearRegistrationForRecovery() {
+    registration = .interrupted
+    capabilities = []
+    transition(.disconnected, "Restaurando la pantalla registrada mediante cierre y nuevo registro SDL.")
+  }
+
+  private func setMediaStage(_ stage: MediaDiagnosticStage) {
+    guard registrationProfile == .media, mediaStage != stage else { return }
+    mediaStage = stage
+    append("MEDIA · \(stage.rawValue) · ruta de audio iOS=\(iosAudioRoute).")
+  }
+
   private func receive(_ event: SessionEvent, sessionID: UUID) {
     switch event {
     case .transportConnected:
       guard state == .waitingForEmulator || state == .waitingForAccessory || state == .disconnected else { return }
       registration = .idle
+      setMediaStage(.transportOpen)
       lastError = nil
       transition(.transportConnected, "La biblioteca SDL abrió el transporte.")
       scheduleTimeout(for: sessionID)
     case .registering:
       guard state == .transportConnected else { return }
       registration = .pending
+      setMediaStage(.waitingForRegistration)
       transition(.registering, "Servicio RPC abierto. Esperando RegisterAppInterface.")
       scheduleTimeout(for: sessionID)
     case .registrationAccepted(let result):
       guard state == .transportConnected || state == .registering else { return }
       registration = .accepted
+      setMediaStage(.registrationAccepted)
       timeoutTask?.cancel()
       transition(.registered, "RegisterAppInterface aceptó a EcoSync (\(result)).")
+      if registrationProfile == .media { scheduleTimeout(for: sessionID) }
+    case .ready:
+      timeoutTask?.cancel()
     case .registrationRejected(let result):
       registration = .rejected
+      setMediaStage(["DISALLOWED", "USER_DISALLOWED"].contains(result)
+                    ? .policyRejected : .registrationRejected)
       fail("RegisterAppInterface rechazó a EcoSync (\(result)).")
     case .disconnected:
       guard state == .transportConnected || state == .registering || state == .registered else { return }
       if registration != .idle { registration = .interrupted }
+      setMediaStage(.transportFailed)
       capabilities = []
       transition(.disconnected, "Se perdió el transporte. SDL espera una reconexión.")
       scheduleTimeout(for: sessionID)
     case .failed(let message):
+      if registration == .accepted { setMediaStage(.startupFailed) }
+      else if state == .waitingForAccessory || state == .disconnected { setMediaStage(.transportFailed) }
+      else { setMediaStage(.registrationIncomplete) }
       if registration == .pending || registration == .accepted { registration = .interrupted }
       capabilities = []
       fail(message)
@@ -270,6 +330,8 @@ final class ConnectionService: ObservableObject {
     case .capabilities(let fields):
       guard state == .registered else { return }
       capabilities = fields
+    case .mediaStage(let stage):
+      setMediaStage(stage)
     case .diagnostic(let message):
       append(message)
     }
@@ -291,17 +353,26 @@ final class ConnectionService: ObservableObject {
   private func expire() {
     switch state {
     case .waitingForAccessory:
+      setMediaStage(.transportFailed)
       fail("Tiempo de espera agotado. SDL no abrió una sesión iAP.")
     case .waitingForEmulator:
       fail("Tiempo de espera agotado al conectar con el emulador TCP.")
     case .transportConnected:
+      setMediaStage(.registrationIncomplete)
       fail("Tiempo de espera agotado al iniciar el servicio RPC de SDL.")
     case .registering:
+      setMediaStage(.registrationIncomplete)
       registration = .interrupted
       fail("Tiempo de espera agotado al recibir RegisterAppInterface.")
     case .disconnected:
+      setMediaStage(.transportFailed)
       fail("Tiempo de espera agotado al intentar reconectar el transporte.")
-    case .idle, .registered, .blocked:
+    case .registered:
+      if mediaStage == .registrationAccepted {
+        setMediaStage(.startupFailed)
+        fail("RegisterAppInterface fue aceptado pero SDL no terminó la preparación MEDIA.")
+      }
+    case .idle, .blocked:
       break
     }
   }
@@ -312,15 +383,19 @@ final class ConnectionService: ObservableObject {
     if isActive { closeSession() }
   }
 
-  private func closeSession() {
+  private func closeSession(afterClose: (() -> Void)? = nil) {
     timeoutTask?.cancel()
     timeoutTask = nil
     sessionID = nil
+    activeConfiguration = nil
     isClosing = true
     isActive = false
-    session?.stop { [weak self] in
-      self?.session = nil
-      self?.isClosing = false
+    guard let session else { isClosing = false; return }
+    session.stop { [weak self] in
+      guard let self else { return }
+      self.session = nil
+      self.isClosing = false
+      afterClose?()
     }
   }
 
