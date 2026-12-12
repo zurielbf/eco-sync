@@ -16,6 +16,7 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
   private var systemSoftwareVersion: String?
   private var reportedCapabilities: [DiagnosticField] = []
   private weak var driving: DrivingScreenPresenter?
+  private weak var graphics: GraphicsProbe?
   private var modernDisplayReported = false
   private var requestedModernDisplay = false
   private var didApplyDrivingFrame = false
@@ -29,6 +30,8 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
   func bindDrivingScreen(_ presenter: DrivingScreenPresenter) {
     driving = presenter
   }
+
+  func bindGraphicsProbe(_ probe: GraphicsProbe) { graphics = probe }
 
   func start(configuration: ConnectionConfiguration, onEvent: @escaping (SessionEvent) -> Void) {
     self.onEvent = onEvent
@@ -73,6 +76,7 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
   }
 
   func stop(completion: @escaping () -> Void) {
+    graphics?.detach()
     driving?.disconnect()
     onEvent = nil
     onStop = completion
@@ -143,6 +147,7 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
       lastExplicitContext = nil
       distraction = nil
       reportedDisplaySummary = []
+      graphics?.detach()
       driving?.disconnect()
       isReady = false
       didAttemptMenu = false
@@ -224,6 +229,17 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
         return
       }
       self.sendDrivingFrame(frame, completion: completion)
+    }
+    if let manager {
+      graphics?.attach(manager: manager, driving: driving, blockers: { [weak self, weak manager] in
+        guard let self, self.isReady, let manager else { return ["Sesión SDL no disponible"] }
+        return self.drivingDisplay(manager: manager).blockers
+      }, log: { [weak self] message in
+        guard let self else { return }
+        let level = self.drivingHMI.level ?? "ausente"
+        let context = self.drivingHMI.context ?? "ausente"
+        self.onEvent?(.diagnostic("Gráficos · HMI=\(level), contexto=\(context) · \(message)"))
+      })
     }
     onEvent?(.registrationAccepted(response.resultCode.rawValue.rawValue))
     onEvent?(.diagnostic("La sesión SDL está lista para consultar capacidades."))

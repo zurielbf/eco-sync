@@ -169,6 +169,7 @@ final class DrivingScreenPresenter: ObservableObject {
   private var lastSent: DrivingFrame?
   private var lastSentAt: TimeInterval?
   private var sending = false
+  private var graphicsSuspended = false
   private var rejected = false
   private var generation = UUID()
   private var displayRevision = 0
@@ -271,6 +272,22 @@ final class DrivingScreenPresenter: ObservableObject {
     refresh()
   }
 
+  func suspendForGraphics() -> Bool {
+    guard sender != nil, !sending else { return false }
+    graphicsSuspended = true
+    renderTask?.cancel()
+    renderTask = nil
+    refresh()
+    return true
+  }
+
+  func resumeAfterGraphics() {
+    graphicsSuspended = false
+    lastSent = nil
+    rejected = false
+    refresh()
+  }
+
   func disconnect() {
     renderTask?.cancel()
     renderTask = nil
@@ -282,12 +299,13 @@ final class DrivingScreenPresenter: ObservableObject {
     lastSent = nil
     lastSentAt = nil
     sending = false
+    graphicsSuspended = false
     rejected = false
     refresh()
   }
 
   func flush() {
-    guard let display, let sender, let preview, !sending, !rejected,
+    guard let display, let sender, let preview, !sending, !rejected, !graphicsSuspended,
           display.blockers.isEmpty, preview != lastSent else { return }
     if let lastSentAt {
       let remaining = interval - (now() - lastSentAt)
@@ -340,7 +358,8 @@ final class DrivingScreenPresenter: ObservableObject {
         onBlockers?(blockers)
       }
       if !rejected {
-        outputStatus = blockers.first ?? "Plantilla predeterminada de SYNC"
+        outputStatus = graphicsSuspended ? "Texto en pausa durante la prueba gráfica"
+          : blockers.first ?? "Plantilla predeterminada de SYNC"
       }
     } else {
       outputStatus = "Vista previa local"

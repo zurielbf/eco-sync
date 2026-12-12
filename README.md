@@ -97,6 +97,23 @@ ExternalAccessory solo muestra los accesorios que iOS hace visibles a EcoSync po
 
 El descubrimiento solo hace lecturas. **Transporte conectado** se muestra si el SDK SDL logra abrir iAP al iniciar el modo físico. **Registrado** se muestra cuando la unidad acepta `RegisterAppInterface`. Una prueba completa documenta las tres etapas por separado. [Apple External Accessory](https://developer.apple.com/documentation/externalaccessory), [transportes SDL](https://smartdevicelink.com/en/guides/sdl-overview-guides/getting-started/establishing-a-transport/)
 
+## Prueba gráfica manual (ECO-005-GFX)
+
+El Ford del propietario anunció RPC **4.2**, imágenes **STATIC** y **DYNAMIC**, campos gráficos y varias plantillas. La pantalla dinámica de cuatro campos de texto ya se vio en la unidad física. El anuncio gráfico y una respuesta SDL aceptada son evidencia de protocolo. La imagen visible en la pantalla se verifica por separado.
+
+**Prueba gráfica de SYNC** usa `SetDisplayLayout` de RPC 4.2, la carga `PutFile` mediante `SDLFileManager` y `Show.graphic`. Las flechas y el icono de música se dibujan localmente con Core Graphics. Los PNG propios son archivos dinámicos de SDL aunque el dibujo mostrado sea fijo. EcoSync lee los formatos y las dimensiones del campo `graphic`, usa como máximo 320 × 192 px conservando proporción y registra el tamaño real que envía. Si SYNC anuncia PNG sin resolución, se prueban 64 × 64 px para iconos y 192 × 96 px para el compuesto. Si la respuesta de la plantilla omite capacidades, la bitácora identifica cuándo se usa el anuncio inicial del registro. [Plantillas SDL](https://2406.smartdevicelink.com/en/guides/iOS/customizing-look-and-functionality/customizing-the-template/), [carga de archivos SDL](https://smartdevicelink.com/en/guides/iOS/other-sdl-features/uploading-images/)
+
+La prueba solo envía imágenes por acción manual. El envío de texto habitual se pausa mientras la prueba controla la plantilla. EcoSync precarga los cinco iconos en serie y reutiliza los archivos al cambiar de icono. El compuesto captura los datos actuales en una sola imagen. Los permisos SDL, el estado HMI y las restricciones de distracción siguen aplicando.
+
+### Procedimiento estacionado
+
+1. Estaciona el EcoSport, aplica el freno y conecta el iPhone 18 Pro al USB de datos. Usa **Ford SYNC físico → Sin medios**, conecta y abre EcoSync desde **Aplicaciones móviles**. Comprueba que la pantalla de texto responde. Inicia la ruta simulada y usa **Medios de prueba** para que el PNG compuesto incluya pista y artista sin compartir datos personales.
+2. Abre **Prueba gráfica de SYNC** y elige **GRAPHIC_WITH_TEXT**. Pulsa **Aplicar plantilla y precargar PNG**. Anota el código de `SetDisplayLayout`, formatos, dimensiones y tiempos de `PutFile`. Deja apagado **Incluir texto de conducción**, selecciona **Izquierda** y pulsa **Mostrar icono**. Marca **Se ve** o **No se ve** después de la respuesta y registra si aparece recorte, reescalado, parpadeo o pantalla vacía.
+3. En la misma plantilla, activa **Incluir texto de conducción** y muestra otra vez **Izquierda**. Comprueba si la flecha, navegación y medios conviven. Selecciona **Derecha** y pulsa **Mostrar icono**. Comprueba que cambió la flecha y que la bitácora muestra otro `Show` sin otro `PutFile` para ese cambio.
+4. Pulsa **Generar y mostrar PNG compuesto**. Revisa distancia, maniobra, calle, pista y artista en la imagen. Anota legibilidad y qué parte se recortó. El compuesto solo representa el momento en que se solicitó.
+5. Pulsa **Restaurar pantalla de texto** y comprueba que vuelve el cuadro dinámico. Repite los pasos 2–4 con **TEXT_WITH_GRAPHIC** y después con **LARGE_GRAPHIC_ONLY**. En esta última prueba observa el icono y el compuesto, ya que la plantilla solo solicita el campo gráfico. Si el retorno falla, desconecta y vuelve a registrar EcoSync.
+6. Para cada plantilla guarda el resultado de `PutFile`, `SetDisplayLayout` y `Show`, el estado HMI/contexto y la observación visual. Los tiempos de respuesta se miden en el iPhone. **Se ve** mide el tiempo desde el envío hasta tu confirmación e incluye la espera de la respuesta y tu reacción.
+
 ## Siguiente prueba con el Ford
 
 ### Comparar perfiles y audio con el vehículo estacionado
@@ -144,6 +161,7 @@ Apple delega al fabricante del accesorio MFi la autorización de aplicaciones de
 
 ### Simulator y emulador
 
+- [x] ECO-005-GFX: 44 pruebas en Simulator. Un par TCP local con RPC 4.2 recibió PNG, las tres selecciones de plantilla, imágenes solas, imágenes con texto en las dos plantillas mixtas, compuestos y solicitudes de retorno a texto.
 - [x] ECO-005: 41 pruebas en iPhone 17 Simulator, incluidas la selección de perfil, el límite de texto y los cambios de pista simulados por el cliente de prueba.
 - [x] ECO-004: compilación y 32 pruebas en iPhone 17 Simulator con iOS 26.4.
 - [x] Alcance de uso personal: compilación y 23 pruebas en iPhone 17 Simulator con iOS 26.4, incluidas las regresiones de descubrimiento y el rechazo del ID de desarrollo simulado.
@@ -153,6 +171,8 @@ Apple delega al fabricante del accesorio MFi la autorización de aplicaciones de
 
 ### iPhone y vehículo
 
+- [x] ECO-005-GFX: compilación firmada, instalación, apertura y 43 pruebas en el iPhone 18 Pro.
+- [ ] ECO-005-GFX: imagen visible, dimensiones efectivas y tiempos de carga medidos en el Ford original.
 - [x] ECO-005: compilación firmada, instalación, apertura y 40 pruebas en el iPhone 18 Pro. La consulta de MusicKit sin mostrar el diálogo de permiso pasó. iOS registró `ICError -7013` al consultar su almacén de cuentas. La reproducción autorizada real sigue pendiente.
 - [x] ECO-004: compilación firmada, instalación, apertura y 31 pruebas en el iPhone 18 Pro con iOS 27.2.1.
 - [x] Alcance de uso personal: compilación firmada, instalación local y apertura de EcoSync en el iPhone 18 Pro con iOS 27.2.1. Pasaron las 22 pruebas aplicables, incluida una consulta real a ExternalAccessory.

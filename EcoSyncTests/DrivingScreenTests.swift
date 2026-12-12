@@ -10,6 +10,58 @@ final class DrivingScreenTests: XCTestCase {
     hmi: .init(level: "FULL", context: "MAIN"), showAllowed: true
   )
 
+  func testGraphicsProbeSuspendsTextAndResendsLatestFrameOnRestore() {
+    let presenter = DrivingScreenPresenter(interval: 0)
+    var frames: [DrivingFrame] = []
+    presenter.connect { frame, done in frames.append(frame); done(nil) }
+    presenter.updateDisplay(activeDisplay)
+    XCTAssertEqual(frames.count, 1)
+    XCTAssertTrue(presenter.suspendForGraphics())
+
+    presenter.nextTrack()
+    presenter.updateDisplay(activeDisplay)
+    XCTAssertEqual(frames.count, 1)
+    XCTAssertTrue(presenter.outputStatus.contains("prueba gráfica"))
+
+    let latest = presenter.preview
+    presenter.resumeAfterGraphics()
+    XCTAssertEqual(frames.count, 2)
+    XCTAssertEqual(frames.last, latest)
+  }
+
+  func testGraphicsProbeWaitsForTextAlreadyInFlightAndResetsOnDisconnect() {
+    let presenter = DrivingScreenPresenter(interval: 0)
+    var complete: ((String?) -> Void)?
+    presenter.connect { _, done in complete = done }
+    presenter.updateDisplay(activeDisplay)
+
+    XCTAssertFalse(presenter.suspendForGraphics())
+    complete?(nil)
+    XCTAssertTrue(presenter.suspendForGraphics())
+    presenter.disconnect()
+
+    var restored = 0
+    presenter.connect { _, done in restored += 1; done(nil) }
+    presenter.updateDisplay(activeDisplay)
+    XCTAssertEqual(restored, 1)
+  }
+
+  func testProbePNGDimensionsAndDistinctIcons() throws {
+    let size = ProbeArt.size(advertised: CGSize(width: 640, height: 320), composite: false)
+    XCTAssertEqual(size, CGSize(width: 320, height: 160))
+    XCTAssertEqual(ProbeArt.size(advertised: nil, composite: false), CGSize(width: 64, height: 64))
+    let files = try ProbeIcon.allCases.map { icon in
+      let image = ProbeArt.icon(icon, size: size)
+      XCTAssertEqual(image.cgImage?.width, Int(size.width))
+      XCTAssertEqual(image.cgImage?.height, Int(size.height))
+      return try XCTUnwrap(image.pngData())
+    }
+    XCTAssertEqual(Set(files).count, 5)
+    let composite = ProbeArt.composite(["350 m | Derecha", "SIM Calle", "Demo Pista", "Artista"], size: size)
+    XCTAssertEqual(composite.cgImage?.width, Int(size.width))
+    XCTAssertNotNil(composite.pngData())
+  }
+
   func testTrackAndManeuverChangesPreserveTheOtherSection() throws {
     let navigation = SimulatedNavigationProvider()
     let presenter = DrivingScreenPresenter(navigation: navigation)

@@ -69,6 +69,8 @@ struct DiagnosticsView: View {
           mediaSourceLocked: (connection.isActive || connection.isClosing) && connection.registrationProfile == .media
         )
 
+        GraphicsProbePanel(probe: connection.graphicsProbe)
+
         Section("Diagnóstico") {
           LabeledContent("Modo de la prueba", value: connection.mode?.rawValue ?? mode.rawValue)
           LabeledContent("Estado", value: connection.state.rawValue)

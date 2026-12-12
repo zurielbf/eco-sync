@@ -86,12 +86,14 @@ enum SessionEvent {
 @MainActor
 protocol SDLSession: AnyObject {
   func bindDrivingScreen(_ presenter: DrivingScreenPresenter)
+  func bindGraphicsProbe(_ probe: GraphicsProbe)
   func start(configuration: ConnectionConfiguration, onEvent: @escaping (SessionEvent) -> Void)
   func stop(completion: @escaping () -> Void)
 }
 
 extension SDLSession {
   func bindDrivingScreen(_ presenter: DrivingScreenPresenter) {}
+  func bindGraphicsProbe(_ probe: GraphicsProbe) {}
 }
 
 @MainActor
@@ -108,6 +110,7 @@ final class ConnectionService: ObservableObject {
   @Published private(set) var iosAudioRoute = "Sin datos"
 
   let driving: DrivingScreenPresenter
+  let graphicsProbe = GraphicsProbe()
 
   private let makeSession: () -> any SDLSession
   private let timeout: Duration
@@ -223,6 +226,7 @@ final class ConnectionService: ObservableObject {
     transition(waiting, "Inició la prueba por \(configuration.mode.transport).")
     scheduleTimeout(for: id)
     session.bindDrivingScreen(driving)
+    session.bindGraphicsProbe(graphicsProbe)
     session.start(configuration: configuration) { [weak self] event in
       guard let self, self.sessionID == id else { return }
       self.receive(event, sessionID: id)
