@@ -19,20 +19,24 @@
 	<key>CFBundleShortVersionString</key>
 	<string>0.1.0</string>
 	<key>CFBundleVersion</key>
-	<string>5</string>
+	<string>6</string>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 	<key>NSAppleMusicUsageDescription</key>
 	<string>EcoSync usa el acceso a Música para mostrar la pista en SYNC y controlar tu reproducción si lo eliges.</string>
-	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>EcoSync usa tu ubicación para calcular y seguir una ruta. Durante una navegación activa, puedes mantener las indicaciones con el iPhone bloqueado.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>EcoSync usa la red local para conectarse a un emulador de SmartDeviceLink por TCP.</string>
-	<key>UILaunchScreen</key>
-	<dict/>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>EcoSync usa tu ubicación para calcular y seguir una ruta. Durante una navegación activa, puedes mantener las indicaciones con el iPhone bloqueado.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>external-accessory</string>
 		<string>location</string>
 	</array>
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>UILaunchScreen</key>
+	<dict/>
 	<key>UISupportedExternalAccessoryProtocols</key>
 	<array>
 		<string>com.smartdevicelink.prot29</string>

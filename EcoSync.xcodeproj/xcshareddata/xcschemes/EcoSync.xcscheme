@@ -52,6 +52,16 @@
                ReferencedContainer = "container:EcoSync.xcodeproj">
             </BuildableReference>
          </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "EC0081000000000000000000"
+               BuildableName = "EcoSyncUITests.xctest"
+               BlueprintName = "EcoSyncUITests"
+               ReferencedContainer = "container:EcoSync.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
    </TestAction>
    <LaunchAction

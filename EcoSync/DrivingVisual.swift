@@ -32,20 +32,19 @@ struct DrivingVisualContent: Equatable {
   let guidance: String
   let distanceMeters: Int?
 
-  init(navigation state: NavigationState, media: NowPlayingState, source: DrivingMediaSource,
+  init(navigation state: NavigationState, media: NowPlayingState,
        at uptime: TimeInterval, timeStep: Int = 1) {
-    let guiding = state.status == .running || (state.isSimulated && state.status == .paused)
+    let guiding = state.status == .running || state.status == .paused
     let maneuver = guiding ? state.maneuver : nil
     icon = DrivingIcon(state.status == .arrived ? .arrival : maneuver)
     let instruction = guiding ? state.instruction : nil
     let heading = maneuver?.rawValue ?? instruction ?? state.statusText
     let distance = guiding ? state.distance : nil
     distanceMeters = guiding ? state.meters : nil
-    let prefix = state.isSimulated && guiding ? "SIM " : ""
-    navigation = prefix + [distance, heading].compactMap { $0 }.joined(separator: " | ")
+    navigation = [distance, heading].compactMap { $0 }.joined(separator: " | ")
     detail = guiding && state.street != heading ? state.street : nil
-    guidance = prefix + [state.statusText, heading, instruction, detail].compactMap { $0 }.joined(separator: "\n")
-    title = (source == .demo ? "Demo " : "") + (media.title ?? "Sin pista")
+    guidance = [state.statusText, heading, instruction, detail].compactMap { $0 }.joined(separator: "\n")
+    title = media.title ?? "Sin pista"
     artist = media.artist ?? "Sin artista"
     time = media.timeLabel(at: uptime, step: timeStep)
   }
@@ -88,7 +87,7 @@ struct DrivingVisualPreview: View {
   var body: some View {
     TimelineView(.periodic(from: started, by: 1)) { context in
       let content = DrivingVisualContent(navigation: presenter.navigation, media: presenter.media,
-                                         source: presenter.mediaSource, at: ProcessInfo.processInfo.systemUptime)
+                                         at: ProcessInfo.processInfo.systemUptime)
       let step = max(0, Int(context.date.timeIntervalSince(started)))
       VStack(alignment: .leading, spacing: 8) {
         Text(presenter.visualMode == .text ? "Diseño propuesto · SYNC en solo texto"

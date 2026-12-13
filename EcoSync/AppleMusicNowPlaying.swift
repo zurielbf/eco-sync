@@ -20,7 +20,7 @@ enum MusicAccess: String {
   }
 }
 
-enum MusicCommand { case toggle, next, previous }
+enum MusicCommand: Equatable { case toggle, next, previous, seek(TimeInterval) }
 
 @MainActor
 protocol SystemPlaybackClient: AnyObject {
@@ -33,6 +33,7 @@ protocol SystemPlaybackClient: AnyObject {
 
 @MainActor
 final class MusicKitSystemPlaybackClient: SystemPlaybackClient {
+  private var mediaArtwork: (id: MPMediaEntityPersistentID, image: UIImage?)?
   private var player: SystemMusicPlayer { .shared }
   private var fallback: any MPMusicPlayerController & MPSystemMusicPlayerController {
     MPMusicPlayerController.systemMusicPlayer
@@ -46,34 +47,44 @@ final class MusicKitSystemPlaybackClient: SystemPlaybackClient {
 
   var snapshot: NowPlayingState {
     guard access == .authorized else { return .init() }
-    if let entry = player.queue.currentEntry, !entry.title.isEmpty {
+    if let entry = player.queue.currentEntry, !entry.title.isEmpty, player.state.playbackStatus != .stopped {
       let artist: String?
       let duration: TimeInterval?
       switch entry.item {
       case .song(let song): (artist, duration) = (song.artistName, song.duration)
       case .musicVideo(let video): (artist, duration) = (video.artistName, video.duration)
-      default: (artist, duration) = (nil, nil)
+      default: (artist, duration) = (entry.subtitle, nil)
       }
       let playback: NowPlayingState.Playback?
       switch player.state.playbackStatus {
       case .playing: playback = .playing
-      case .paused, .stopped: playback = .paused
+      case .paused: playback = .paused
       default: playback = nil
       }
-      return .init(title: entry.title, artist: artist, playback: playback, elapsed: player.playbackTime,
-                   duration: duration, sampledAt: ProcessInfo.processInfo.systemUptime)
+      let elapsed = player.playbackTime
+      return .init(title: entry.title, artist: artist, playback: playback, elapsed: elapsed,
+                   duration: duration, sampledAt: ProcessInfo.processInfo.systemUptime,
+                   artworkURL: entry.artwork?.url(width: 720, height: 720),
+                   canSeek: duration.map { $0.isFinite && $0 > 0 } == true && elapsed.isFinite)
     }
 
     let item = fallback.nowPlayingItem
+    guard let item, fallback.playbackState != .stopped else { mediaArtwork = nil; return .init() }
+    if mediaArtwork?.id != item.persistentID {
+      mediaArtwork = (item.persistentID, item.artwork?.image(at: CGSize(width: 720, height: 720)))
+    }
     let playback: NowPlayingState.Playback?
     switch fallback.playbackState {
     case .playing: playback = .playing
-    case .paused, .stopped, .interrupted: playback = .paused
+    case .paused, .interrupted: playback = .paused
     default: playback = nil
     }
-    return .init(title: item?.title, artist: item?.artist, playback: playback,
-                 elapsed: item == nil ? nil : fallback.currentPlaybackTime, duration: item?.playbackDuration,
-                 sampledAt: ProcessInfo.processInfo.systemUptime)
+    let elapsed = fallback.currentPlaybackTime
+    let duration = item.playbackDuration
+    return .init(title: item.title, artist: item.artist, playback: playback,
+                 elapsed: elapsed, duration: duration, sampledAt: ProcessInfo.processInfo.systemUptime,
+                 artworkImage: mediaArtwork?.image,
+                 canSeek: duration.isFinite && duration > 0 && elapsed.isFinite)
   }
 
   func observe(_ changed: @escaping () -> Void) -> AnyCancellable {
@@ -109,6 +120,7 @@ final class MusicKitSystemPlaybackClient: SystemPlaybackClient {
         if fallback.playbackState == .playing { fallback.pause() } else { fallback.play() }
       case .next: fallback.skipToNextItem()
       case .previous: fallback.skipToPreviousItem()
+      case .seek(let time): fallback.currentPlaybackTime = time
       }
       return
     }
@@ -117,82 +129,117 @@ final class MusicKitSystemPlaybackClient: SystemPlaybackClient {
       if player.state.playbackStatus == .playing { player.pause() } else { try await player.play() }
     case .next: try await player.skipToNextEntry()
     case .previous: try await player.skipToPreviousEntry()
+    case .seek(let time): player.playbackTime = time
     }
   }
 }
 
 @MainActor
-final class AppleMusicNowPlaying: NowPlayingProvider {
+final class AppleMusicNowPlaying: NowPlayingProvider, ObservableObject {
   private let client: any SystemPlaybackClient
   private var observation: AnyCancellable?
-  private var isSelected = false
   private var commandTask: Task<Void, Never>?
-  private var selection = UUID()
+  private var foregroundTask: Task<Void, Never>?
+  private var requesting = false
+  private var reportedAccess = false
 
-  private(set) var state = NowPlayingState()
-  private(set) var access = MusicAccess.notDetermined
-  private(set) var message: String?
+  @Published private(set) var state = NowPlayingState()
+  @Published private(set) var access = MusicAccess.notDetermined
+  @Published private(set) var message: String?
   var changed: (() -> Void)?
 
   init(client: any SystemPlaybackClient) {
     self.client = client
   }
 
-  func select() {
-    isSelected = true
-    refresh()
-  }
-
-  func deselect() {
-    isSelected = false
-    selection = UUID()
-    commandTask?.cancel()
-    commandTask = nil
-    observation = nil
-    message = nil
-  }
-
   func requestAccess() async {
-    guard isSelected else { return }
-    let current = selection
+    guard !requesting, access == .notDetermined else { return }
+    requesting = true
+    PersistentLog.shared.record(.music, "Solicitud de permiso de Apple Music.")
     await client.requestAccess()
-    guard current == selection else { return }
+    requesting = false
     refresh()
+  }
+
+  deinit { foregroundTask?.cancel() }
+
+  func setForeground(_ active: Bool) {
+    if !active {
+      foregroundTask?.cancel()
+      foregroundTask = nil
+      return
+    }
+    refresh()
+    guard foregroundTask == nil else { return }
+    foregroundTask = Task { [weak self] in
+      while !Task.isCancelled {
+        do { try await Task.sleep(for: .seconds(2)) } catch { return }
+        guard let self else { return }
+        if self.access == .authorized { self.refresh() }
+      }
+    }
   }
 
   func refresh() {
-    guard isSelected else { return }
-    access = client.access
+    let nextAccess = client.access
+    let accessChanged = access != nextAccess
+    if accessChanged { access = nextAccess }
+    if accessChanged || !reportedAccess {
+      reportedAccess = true
+      PersistentLog.shared.record(.music, "Permiso de Apple Music: \(access.rawValue).")
+    }
     if access == .authorized {
       if observation == nil {
         observation = client.observe { [weak self] in self?.refresh() }
       }
-      state = client.snapshot
     } else {
       observation = nil
-      state = NowPlayingState()
     }
-    changed?()
+    let next = access == .authorized ? client.snapshot : NowPlayingState()
+    var stable = next
+    let uptime = ProcessInfo.processInfo.systemUptime
+    if let oldPosition = state.position(at: uptime), let newPosition = next.position(at: uptime),
+       abs(oldPosition - newPosition) < 0.75 {
+      stable.elapsed = state.elapsed
+      stable.sampledAt = state.sampledAt
+    }
+    if state != stable {
+      if state.title != next.title || state.artist != next.artist || state.playback != next.playback {
+        let playback = next.playback?.rawValue ?? "Sin estado"
+        let availability = next.title == nil ? "Sin reproducción" : "Pista disponible"
+        PersistentLog.shared.record(.music, "\(availability) · \(playback).")
+      }
+      state = stable
+      changed?()
+    } else if accessChanged {
+      changed?()
+    }
   }
 
   func togglePlayback() { perform(.toggle) }
   func next() { perform(.next) }
   func previous() { perform(.previous) }
 
+  func seek(to time: TimeInterval) {
+    guard state.canSeek, time.isFinite, let duration = state.duration else { return }
+    perform(.seek(min(max(0, time), duration)))
+  }
+
   private func perform(_ command: MusicCommand) {
-    guard isSelected, access == .authorized, state.title != nil, commandTask == nil else { return }
-    let current = selection
-    message = nil
+    guard access == .authorized, state.title != nil, commandTask == nil else { return }
+    if message != nil {
+      message = nil
+      changed?()
+    }
     commandTask = Task { [weak self] in
       guard let self else { return }
       do {
         try await self.client.perform(command)
       } catch {
-        if current == self.selection {
-          self.message = "Música no pudo realizar el comando."
-        }
+        self.message = "Música no pudo realizar el comando."
+        self.changed?()
+        PersistentLog.shared.record(.music, "Música no pudo realizar el comando.", severity: .warning)
       }
-      guard current == self.selection else { return }
       self.commandTask = nil
       self.refresh()
     }

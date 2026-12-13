@@ -137,12 +137,13 @@ final class ConnectionServiceTests: XCTestCase {
   }
 
   func testMediaStagesDistinguishLocalPolicyAndPostRegistration() {
-    let music = MusicPlaybackStub(access: .authorized)
+    let music = MusicPlaybackStub(access: .denied)
     let session = TestSession()
     let service = ConnectionService(supportsAccessory: true, appleMusicClient: music) { session }
     service.connect(mode: .vehicle, host: "", port: "", appID: "1234", profile: .media)
     XCTAssertEqual(service.mediaStage, .musicAuthorizationRequired)
-    service.driving.selectMedia(.appleMusic)
+    music.access = .authorized
+    service.driving.refreshMusicAccess()
     service.connect(mode: .vehicle, host: "", port: "", appID: "1234", profile: .media)
     XCTAssertEqual(service.mediaStage, .waitingForTransport)
     session.emit(.transportConnected)
@@ -155,7 +156,7 @@ final class ConnectionServiceTests: XCTestCase {
   }
 
   func testChangingToMediaRequiresAuthorizationAndCloseCompletion() {
-    let client = MusicPlaybackStub(access: .authorized)
+    let client = MusicPlaybackStub(access: .denied)
     let original = TestSession()
     let replacement = TestSession()
     let service = ConnectionService(supportsAccessory: true, appleMusicClient: client) {
@@ -165,7 +166,6 @@ final class ConnectionServiceTests: XCTestCase {
     XCTAssertEqual(original.startCount, 0)
     XCTAssertEqual(service.state, .blocked)
 
-    service.driving.selectMedia(.appleMusic)
     service.connect(mode: .vehicle, host: "", port: "", appID: "1234")
     XCTAssertEqual(original.configuration?.profile, .standard)
     original.register()
@@ -174,6 +174,8 @@ final class ConnectionServiceTests: XCTestCase {
     XCTAssertEqual(replacement.startCount, 0)
 
     original.finishStopping()
+    client.access = .authorized
+    service.driving.refreshMusicAccess()
     service.connect(mode: .vehicle, host: "", port: "", appID: "1234", profile: .media)
     XCTAssertEqual(replacement.configuration?.profile, .media)
     XCTAssertEqual(service.registrationProfile, .media)

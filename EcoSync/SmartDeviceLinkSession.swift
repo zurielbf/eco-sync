@@ -59,19 +59,18 @@ struct SDLDisplaySnapshot {
 struct SDLResponseSnapshot {
   let accepted: Bool
   let code: String
-  let info: String?
+  let correlation: Double?
 
   init(_ response: SDLRPCResponse?, error: Error? = nil) {
     accepted = response?.success.boolValue == true
     let sdkError = error as NSError?
     code = response?.resultCode.rawValue.rawValue
-      ?? sdkError.map { "\($0.domain) \($0.code)" } ?? "SIN_RESPUESTA"
-    info = response?.info.map { String($0.prefix(160)).split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+      ?? sdkError.map { "Error SDK \($0.code)" } ?? "SIN_RESPUESTA"
+    correlation = (response?.correlationID as NSNumber?)?.doubleValue
   }
 
   var description: String {
-    let result = "\(accepted ? "aceptado" : "rechazado o sin respuesta") (\(code))"
-    return info.flatMap { $0.isEmpty ? nil : $0 }.map { result + " · " + $0 } ?? result
+    "\(accepted ? "aceptado" : "rechazado o sin respuesta") (\(code))"
   }
 }
 
@@ -125,7 +124,9 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
     onEvent(.mediaStage(.waitingForTransport))
 
     let logging = SDLLogConfiguration.default()
-    logging.globalLogLevel = .off
+    EcoSyncConfigureSDLLogging(logging) {
+      PersistentLog.shared.record(.sdk, "La biblioteca SDL emitió un aviso o error.", severity: .warning)
+    }
     let config = SDLConfiguration(
       lifecycle: lifecycle, lockScreen: .disabled(), logging: logging,
       streamingMedia: nil, fileManager: nil, encryption: nil
@@ -191,7 +192,7 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
     if matches.isEmpty {
       onEvent?(.diagnostic("iOS no muestra protocolos iAP compatibles en los accesorios conectados al iniciar la prueba."))
     } else {
-      onEvent?(.diagnostic("Protocolos iAP visibles para EcoSync: \(Set(matches).sorted().joined(separator: ", "))."))
+      onEvent?(.diagnostic("Protocolos iAP compatibles visibles para EcoSync: \(Set(matches).count)."))
     }
   }
 
@@ -271,6 +272,7 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
         onEvent?(.transportIssue("SDL reportó un error de transporte (\(reason))."))
       }
     case SDLRPCServiceDidConnect:
+      PersistentLog.shared.record(.sdl, "Servicio RPC abierto; el SDK gestiona RegisterAppInterface.")
       onEvent?(.registering)
     case SDLRPCServiceConnectionDidError:
       let reason = errorCode(notification.userInfo?[SDLNotificationUserInfoObject] as? Error)
@@ -284,7 +286,7 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
       startupFailure?.cancel()
       startupFailure = nil
       registrationResponseReported = true
-      onEvent?(.diagnostic("RegisterAppInterface respuesta · " + registration.description))
+      reportRegistration(registration)
       if registration.accepted {
         onEvent?(.registrationAccepted(registration.code))
       } else {
@@ -309,7 +311,7 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
       }
     case .SDLDidChangeDriverDistractionState:
       guard let event = notification.userInfo?[SDLNotificationUserInfoObject] as? SDLOnDriverDistraction,
-            let state = event.parameters["state"] as? String else { return }
+            let state = Self.safeWireValue(event.parameters["state"]) else { return }
       if distraction != state {
         distraction = state
         onEvent?(.diagnostic("Restricción de distracción SDL: \(state)."))
@@ -348,7 +350,7 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
     isReady = true
     if !registrationResponseReported {
       let report = SDLResponseSnapshot(response)
-      onEvent?(.diagnostic("RegisterAppInterface respuesta · " + report.description))
+      reportRegistration(report)
       rpc42 = response.sdlMsgVersion?.majorVersion.intValue == 4 && response.sdlMsgVersion?.minorVersion.intValue == 2
     }
     if let manager, let raw = manager.fileManager as SDLFileManager? {
@@ -423,7 +425,14 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
     }
     if snapshot != reportedDisplaySummary {
       reportedDisplaySummary = snapshot
-      onEvent?(.diagnostic(snapshot.map { "\($0.id): \($0.value)" }.joined(separator: " · ")))
+      onEvent?(.diagnostic("Capacidades de pantalla actualizadas · campos de texto=\(drivingFields.count) · plantillas=\(templates.count)."))
+      var details = ["camposTexto": Double(drivingFields.count), "plantillas": Double(templates.count)]
+      for field in drivingFields { details["anchoCampo\(field.number)"] = Double(field.width) }
+      if let version = manager.registerResponse?.sdlMsgVersion {
+        details["rpcMayor"] = version.majorVersion.doubleValue
+        details["rpcMenor"] = version.minorVersion.doubleValue
+      }
+      PersistentLog.shared.record(.sdl, "Capacidades anunciadas por SYNC.", context: details)
     }
     let display = drivingDisplay(manager: manager, fields: drivingFields)
     graphics?.advanceVisualTransition()
@@ -455,8 +464,10 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
           manager.permissionManager.isRPCNameAllowed(.getSystemCapability) else { return }
     requestedModernDisplay = true
     let generation = transportGeneration
+    PersistentLog.shared.record(.sdl, "Consulta de capacidades de pantalla solicitada al SDK.")
     manager.systemCapabilityManager.updateCapabilityType(.displays) { [weak self] error, capabilities in
       let display = error == nil ? SDLDisplaySnapshot.modern(capabilities.displays) : nil
+      PersistentLog.shared.record(.sdl, display == nil ? "Consulta de pantalla sin datos" : "Consulta de pantalla completada")
       DispatchQueue.main.async {
         guard let self, self.isReady, self.transportGeneration == generation, self.onEvent != nil else { return }
         if let display {
@@ -518,9 +529,9 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
     // SDLManager's 7.6.1 context/audio accessors do not forward the lifecycle manager's values.
     // Read the wire fields without importing a missing value through a nonnull enum getter.
     return DrivingHMIStatus(
-      level: notification.parameters["hmiLevel"] as? String,
-      context: notification.parameters["systemContext"] as? String,
-      audio: notification.parameters["audioStreamingState"] as? String
+      level: safeWireValue(notification.parameters["hmiLevel"]),
+      context: safeWireValue(notification.parameters["systemContext"]),
+      audio: safeWireValue(notification.parameters["audioStreamingState"])
     )
   }
 
@@ -624,7 +635,7 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
     }
     let generation = transportGeneration
     driving?.recordSDKShowDispatch(frame)
-    manager.send(request: rpc) { [weak self] _, response, error in
+    manager.sendLogged(request: rpc, name: "Show") { [weak self] _, response, error in
       DispatchQueue.main.async {
         guard let self, self.isReady, generation == self.transportGeneration, self.onEvent != nil else { return }
         if response?.success.boolValue == true {
@@ -656,7 +667,7 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
       }
     }
     onEvent?(.diagnostic("Se solicitó «\(title)» mediante AddCommand."))
-    manager.send(request: command) { [weak self] _, response, error in
+    manager.sendLogged(request: command, name: "AddCommand") { [weak self] _, response, error in
       DispatchQueue.main.async {
         guard let self, self.isReady, self.transportGeneration == generation else { return }
         if let response {
@@ -698,8 +709,38 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
     }
   }
 
+  private func reportRegistration(_ response: SDLResponseSnapshot) {
+    onEvent?(.diagnostic("RegisterAppInterface respuesta · " + response.description))
+    PersistentLog.shared.record(.sdl, "RegisterAppInterface: \(response.description)",
+                                severity: response.accepted ? .info : .error,
+                                context: response.correlation.map { ["correlacionSDL": $0] } ?? [:])
+  }
+
+  private nonisolated static func safeWireValue(_ value: Any?) -> String? {
+    guard let value = value as? String else { return nil }
+    let labels: Set<String> = ["NONE", "BACKGROUND", "LIMITED", "FULL", "MAIN", "VRSESSION", "MENU",
+                               "HMI_OBSCURED", "ALERT", "AUDIBLE", "ATTENUATED", "NOT_AUDIBLE", "DD_ON", "DD_OFF"]
+    return labels.contains(value) ? value : "NO_RECONOCIDO"
+  }
+
   private func errorCode(_ error: Error?) -> String {
     guard let error = error as NSError? else { return "sin código adicional" }
-    return "\(error.domain) \(error.code)"
+    return "Error SDK \(error.code)"
+  }
+}
+
+extension SDLManager {
+  func sendLogged(request: SDLRPCRequest, name: String, component: LogComponent = .sdl,
+                  completion: @escaping SDLResponseHandler) {
+    let started = ProcessInfo.processInfo.systemUptime
+    PersistentLog.shared.record(component, "\(name): solicitud enviada al SDK.", context: ["envioUptime": started])
+    send(request: request) { original, response, error in
+      let snapshot = SDLResponseSnapshot(response, error: error)
+      var context = ["envioUptime": started, "duracionMs": (ProcessInfo.processInfo.systemUptime - started) * 1_000]
+      context["correlacionSDL"] = snapshot.correlation ?? (original?.correlationID as NSNumber?)?.doubleValue
+      PersistentLog.shared.record(component, "\(name): \(snapshot.description).",
+                                  severity: snapshot.accepted ? .info : .warning, context: context)
+      completion(original, response, error)
+    }
   }
 }

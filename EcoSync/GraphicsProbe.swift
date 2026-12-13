@@ -447,7 +447,7 @@ final class GraphicsProbe: ObservableObject {
       self?.visualUploadMS = self?.elapsed(started)
       self?.finishTestUpload(ticket: ticket, filename: nil, detail: "PutFile sin respuesta. Show no enviado.")
     }
-    manager.send(request: request) { [weak self] originalRequest, reply, error in
+    manager.sendLogged(request: request, name: "PutFile", component: .graphics) { [weak self] originalRequest, reply, error in
       let response = SDLResponseSnapshot(reply, error: error)
       let available = (reply as? SDLPutFileResponse)?.spaceAvailable?.stringValue ?? "sin anuncio"
       let matches = (originalRequest as? SDLPutFile)?.sdlFileName == name
@@ -488,7 +488,7 @@ final class GraphicsProbe: ObservableObject {
     let operation = startVisualRPC(timeout: 20) { [weak self] in
       self?.finishTestShow(ticket: ticket, accepted: false, message: "Show sin respuesta a tiempo.")
     }
-    manager.send(request: request) { [weak self] _, response, error in
+    manager.sendLogged(request: request, name: "Show", component: .graphics) { [weak self] _, response, error in
       let reply = SDLResponseSnapshot(response, error: error)
       DispatchQueue.main.async {
         guard let self, self.endVisualRPC(operation) else { return }
@@ -563,7 +563,7 @@ final class GraphicsProbe: ObservableObject {
     let started = ProcessInfo.processInfo.systemUptime
     let request = SDLSetDisplayLayout(layout: name)
     report("SetDisplayLayout \(name) enviado.")
-    manager.send(request: request) { [weak self] _, response, error in
+    manager.sendLogged(request: request, name: "SetDisplayLayout", component: .graphics) { [weak self] _, response, error in
       let capabilities = (response as? SDLSetDisplayLayoutResponse)?.displayCapabilities.map { SDLDisplaySnapshot(legacy: $0) }
       let result = ProbeLayoutReply(response: SDLResponseSnapshot(response, error: error),
                                     capabilities: capabilities, receivedResponse: response != nil)
@@ -581,6 +581,7 @@ final class GraphicsProbe: ObservableObject {
     file.overwrite = true
     let started = ProcessInfo.processInfo.systemUptime
     let token = generation
+    PersistentLog.shared.record(.graphics, "Carga de PNG solicitada al gestor SDL.", context: ["bytes": Double(png.count)])
     manager.fileManager.upload(file: file) { [weak self] success, available, error in
       DispatchQueue.main.async {
         guard let self, token == self.generation else { return }
@@ -634,7 +635,7 @@ final class GraphicsProbe: ObservableObject {
 
   private func errorDescription(_ error: Error?) -> String {
     guard let error = error as NSError? else { return "sin respuesta aceptada" }
-    return "\(error.domain) \(error.code)"
+    return "Error SDK \(error.code)"
   }
 
   private func report(_ message: String) {

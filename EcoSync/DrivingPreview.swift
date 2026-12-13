@@ -2,83 +2,9 @@ import SwiftUI
 
 struct DrivingPreview: View {
   @ObservedObject var presenter: DrivingScreenPresenter
-  let mediaSourceLocked: Bool
-  @State private var requesting = false
 
   var body: some View {
-    Section("Navegación y medios") {
-      Picker("Navegación", selection: Binding(get: { presenter.navigationSource }, set: presenter.selectNavigation)) {
-        ForEach(DrivingNavigationSource.allCases) { Text($0.rawValue).tag($0) }
-      }
-      .disabled(presenter.navigationSource == .live && presenter.liveNavigation.isNavigating)
-      LabeledContent("Ruta", value: presenter.navigation.statusText)
-      if let maneuver = presenter.navigation.maneuver {
-        LabeledContent(maneuver.rawValue, value: presenter.navigation.distance ?? "Sin distancia")
-      } else if let distance = presenter.navigation.distance {
-        LabeledContent("Próxima maniobra", value: distance)
-      }
-      if let street = presenter.navigation.street {
-        LabeledContent("Próxima calle", value: street)
-      }
-      if let update = presenter.navigation.updatedAt {
-        LabeledContent("Última actualización") { Text(update, format: .dateTime.hour().minute().second()) }
-      }
-      if presenter.navigationSource == .live {
-        NavigationSetupView(provider: presenter.liveNavigation, onDestination: presenter.planDestination)
-      } else {
-        HStack {
-          if presenter.navigation.status == .running {
-            Button("Pausar ruta", action: presenter.pause)
-          } else {
-            Button("Iniciar ruta", action: presenter.start)
-          }
-          Spacer()
-          Button("Reiniciar ruta", action: presenter.reset)
-        }
-        .buttonStyle(.borderless)
-      }
-
-      Picker("Datos de medios", selection: Binding(
-        get: { presenter.mediaSource }, set: presenter.selectMedia
-      )) {
-        ForEach(DrivingMediaSource.allCases) { Text($0.rawValue).tag($0) }
-      }
-      .disabled(mediaSourceLocked || requesting)
-      if presenter.mediaSource == .appleMusic {
-        LabeledContent("Acceso a Música", value: presenter.musicAccess.rawValue)
-        if presenter.musicAccess == .notDetermined {
-          Button("Autorizar Apple Music") {
-            requesting = true
-            Task {
-              await presenter.requestMusicAccess()
-              requesting = false
-            }
-          }
-          .disabled(requesting)
-        }
-        if let message = presenter.musicMessage { Text(message).font(.footnote) }
-        Text("La pista y los controles corresponden a Música. La ruta de audio se informa por separado.")
-          .font(.footnote)
-          .foregroundStyle(.secondary)
-      }
-      LabeledContent("Pista", value: presenter.media.title ?? "Sin pista")
-      LabeledContent("Artista", value: presenter.media.artist ?? "Sin artista")
-      LabeledContent("Estado de reproducción", value: presenter.media.playback?.rawValue ?? "Sin estado")
-      HStack {
-        Button("Anterior", action: presenter.previousTrack)
-        Spacer()
-        Button(presenter.media.playback == .playing ? "Pausar" : "Reproducir", action: presenter.togglePlayback)
-        Spacer()
-        Button("Siguiente", action: presenter.nextTrack)
-      }
-      .buttonStyle(.borderless)
-
-      .disabled(presenter.mediaSource == .appleMusic
-        && (!presenter.hasAuthorizedMusic || presenter.media.title == nil))
-
-      Stepper(value: Binding(get: { presenter.lineLimit }, set: presenter.setLineLimit), in: 16...30) {
-        Text("Máximo por renglón: \(presenter.lineLimit)")
-      }
+    Section("Pantalla de SYNC") {
       LabeledContent("Salida a SYNC", value: presenter.outputStatus)
       DisclosureGroup("Diseño visual de conducción") {
         DrivingVisualPreview(presenter: presenter)
@@ -126,11 +52,7 @@ struct DrivingPreview: View {
         }
         .accessibilityElement(children: .combine)
       }
-      Text(presenter.navigationSource == .demo
-        ? "La ruta es simulada. Haz la prueba con el vehículo estacionado."
-        : "Configura la ruta con el vehículo estacionado.")
-        .font(.footnote)
-        .foregroundStyle(.secondary)
+
     }
   }
 

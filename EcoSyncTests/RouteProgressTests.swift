@@ -20,10 +20,9 @@ final class RouteProgressTests: XCTestCase {
     var seconds = 0.0
     let provider = MapKitNavigationProvider(location: source, directions: router,
                                             now: { self.epoch.addingTimeInterval(seconds) })
-    let presenter = DrivingScreenPresenter(navigationSource: .live, liveNavigation: provider,
+    let presenter = DrivingScreenPresenter(liveNavigation: provider,
                                            appleMusicClient: music, now: { seconds })
-    presenter.selectMedia(.appleMusic)
-    presenter.planDestination(destination())
+    presenter.liveNavigation.plan(to: destination())
     source.onLocation?(fix(0, 0, at: 0, speed: 0))
     await wait { provider.state.status == .preview }
     presenter.start()
@@ -86,8 +85,8 @@ final class RouteProgressTests: XCTestCase {
     let provider = MapKitNavigationProvider(location: source, directions: DirectionsFixture(routes: [route]),
                                             now: { clock })
     var elapsed = 0.0
-    let presenter = DrivingScreenPresenter(navigationSource: .live, liveNavigation: provider, now: { elapsed })
-    presenter.planDestination(destination())
+    let presenter = DrivingScreenPresenter(liveNavigation: provider, now: { elapsed })
+    presenter.liveNavigation.plan(to: destination())
     source.onLocation?(fix(0, 0, at: 0))
     await wait { provider.state.status == .preview }
     presenter.start()
@@ -147,11 +146,11 @@ final class RouteProgressTests: XCTestCase {
     XCTAssertNil(NavigationRoute.localizedInstruction("Turn right onto the ramp").street)
     XCTAssertEqual(NavigationRoute.localizedInstruction("At a complicated junction").text, "")
     let navigation = NavigationState(status: .running, maneuver: .right, meters: 350,
-                                     instruction: "Gira a la derecha", updatedAt: epoch, isSimulated: false)
+                                     instruction: "Gira a la derecha", updatedAt: epoch)
     let fields = (1...4).map { DrivingTextField(number: $0, width: 20, encoding: .utf8) }
     let frame = try XCTUnwrap(DrivingFrame.render(navigation: navigation,
                                                 media: .init(title: "Pista", artist: "Artista"),
-                                                fields: fields, mediaSource: .appleMusic))
+                                                fields: fields))
     XCTAssertEqual(frame.lines.map(\.text), ["350 m | Derecha", "", "Pista", "Artista"])
   }
 
@@ -535,29 +534,29 @@ final class RouteProgressTests: XCTestCase {
     let fields = (1...4).map { DrivingTextField(number: $0, width: 24, encoding: .utf8) }
     let music = NowPlayingState(title: "Canción", artist: "Artista")
     let live = NavigationState(status: .running, meters: 80, instruction: "Toma la salida",
-                               street: nil, updatedAt: epoch, isSimulated: false)
-    let frame = try XCTUnwrap(DrivingFrame.render(navigation: live, media: music, fields: fields, mediaSource: .appleMusic))
+                               street: nil, updatedAt: epoch)
+    let frame = try XCTUnwrap(DrivingFrame.render(navigation: live, media: music, fields: fields))
     XCTAssertTrue(frame.lines[0].text.contains("80 m"))
     XCTAssertEqual(frame.lines[2].text, "Canción")
     XCTAssertEqual(frame.lines[3].text, "Artista")
     XCTAssertFalse(frame.lines.contains { $0.text.contains("SIM") })
-    let stale = NavigationState(status: .stale, updatedAt: nil, isSimulated: false)
-    let staleFrame = try XCTUnwrap(DrivingFrame.render(navigation: stale, media: music, fields: fields, mediaSource: .appleMusic))
+    let stale = NavigationState(status: .stale, updatedAt: nil)
+    let staleFrame = try XCTUnwrap(DrivingFrame.render(navigation: stale, media: music, fields: fields))
     XCTAssertEqual(staleFrame.lines[0].text, "Ubicación desactualizada")
     XCTAssertEqual(staleFrame.lines[1].text, "")
     XCTAssertEqual(staleFrame.lines.suffix(2), frame.lines.suffix(2))
     for state: RouteStatus in [.locating, .denied, .approximate, .weakSignal, .rerouting, .stale, .matchingRoute] {
       let blocked = NavigationState(status: state, maneuver: .right, meters: 80, street: "Calle",
-                                    updatedAt: epoch, isSimulated: false)
+                                    updatedAt: epoch)
       let statusFrame = try XCTUnwrap(
-        DrivingFrame.render(navigation: blocked, media: music, fields: fields, mediaSource: .appleMusic)
+        DrivingFrame.render(navigation: blocked, media: music, fields: fields)
       )
       XCTAssertFalse(statusFrame.lines[0].text.contains("80 m"))
       XCTAssertEqual(statusFrame.lines[1].text, "")
       XCTAssertEqual(statusFrame.lines.suffix(2), frame.lines.suffix(2))
     }
     let compact = try XCTUnwrap(DrivingFrame.render(navigation: live, media: music,
-                                                   fields: [fields[0]], mediaSource: .appleMusic))
+                                                   fields: [fields[0]]))
     XCTAssertEqual(compact.layout, .compact)
     XCTAssertTrue(compact.lines[0].text.contains("Canción"))
   }

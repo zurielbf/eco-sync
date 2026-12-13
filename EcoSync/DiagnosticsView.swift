@@ -1,80 +1,17 @@
 import SwiftUI
 
 struct DiagnosticsView: View {
-  @Environment(\.scenePhase) private var scenePhase
   @ObservedObject var connection: ConnectionService
   @ObservedObject var discovery: AccessoryDiscoveryService
-  @State private var mode = ConnectionMode.emulator
-  @State private var profile = SDLRegistrationProfile.standard
-  @State private var host = "127.0.0.1"
-  @State private var port = "12345"
-  @State private var appID = ConnectionConfiguration.developmentAppID
+  @ObservedObject var log: PersistentLog
 
   var body: some View {
-    NavigationStack {
-      Form {
-        accessorySection
-
-        Section("Prueba de conexión") {
-          Picker("Modo", selection: $mode) {
-            ForEach(ConnectionMode.allCases) { Text($0.rawValue).tag($0) }
-          }
-          .pickerStyle(.segmented)
-          .disabled(connection.isActive || connection.isClosing)
-
-          switch mode {
-          case .emulator:
-            TextField("Host o dirección IP", text: $host)
-              .keyboardType(.URL)
-              .textInputAutocapitalization(.never)
-              .autocorrectionDisabled()
-              .disabled(connection.isActive || connection.isClosing)
-            TextField("Puerto TCP", text: $port)
-              .keyboardType(.numberPad)
-              .disabled(connection.isActive || connection.isClosing)
-          case .vehicle:
-            Picker("Registro en SYNC", selection: $profile) {
-              ForEach(SDLRegistrationProfile.allCases) { Text($0.rawValue).tag($0) }
-            }
-            .disabled(connection.isActive || connection.isClosing)
-            if profile == .media {
-              Text("Selecciona y autoriza Apple Music en Navegación y medios. Para cambiar el registro, desconecta y vuelve a conectar.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            }
-            TextField("ID de aplicación SDL", text: $appID)
-              .textInputAutocapitalization(.never)
-              .autocorrectionDisabled()
-              .disabled(connection.isActive || connection.isClosing)
-            Text("\(ConnectionConfiguration.developmentAppID) es un identificador de desarrollo no oficial. Los requisitos de autorización de Ford y iOS siguen aplicando.")
-              .font(.footnote)
-              .foregroundStyle(.secondary)
-            Text("Prueba con el vehículo estacionado y EcoSync abierto en el iPhone.")
-              .font(.footnote)
-              .foregroundStyle(.secondary)
-          }
-
-          if connection.isActive {
-            Button("Desconectar", role: .destructive) { connection.disconnect() }
-          } else {
-            Button(connection.isClosing ? "Cerrando sesión…" : "Conectar") {
-              connection.connect(mode: mode, host: host, port: port, appID: appID, profile: profile)
-            }
-            .disabled(connection.isClosing)
-          }
-        }
-
-        DrivingPreview(
-          presenter: connection.driving,
-          mediaSourceLocked: (connection.isActive || connection.isClosing) && connection.registrationProfile == .media
-        )
-
-        GraphicsProbePanel(probe: connection.graphicsProbe)
-
+    Form {
+      accessorySection
         Section("Diagnóstico") {
-          LabeledContent("Modo de la prueba", value: connection.mode?.rawValue ?? mode.rawValue)
+          LabeledContent("Modo de la prueba", value: connection.mode?.rawValue ?? "Sin sesión")
           LabeledContent("Estado", value: connection.state.rawValue)
-          LabeledContent("Transporte", value: (connection.mode ?? mode).transport)
+          LabeledContent("Transporte", value: connection.mode?.transport ?? "Sin sesión")
           LabeledContent("Registro SDL", value: connection.registration.rawValue)
           LabeledContent("Perfil SDL", value: connection.registrationProfile.rawValue)
           if connection.registrationProfile == .media {
@@ -91,7 +28,12 @@ struct DiagnosticsView: View {
             LabeledContent(field.id, value: field.value)
           }
         }
-        Section("Eventos") {
+        GPSDiagnosticView(provider: connection.driving.liveNavigation)
+        DrivingPreview(presenter: connection.driving)
+        GraphicsDiagnosticSummary(probe: connection.graphicsProbe)
+        MusicDiagnosticSummary(music: connection.driving.appleMusic)
+        logSummary
+        Section("Eventos recientes") {
           if connection.events.isEmpty {
             Text("Sin eventos.").foregroundStyle(.secondary)
           }
@@ -106,17 +48,18 @@ struct DiagnosticsView: View {
           }
         }
       }
-      .navigationTitle("EcoSync")
-      .onChange(of: scenePhase, initial: true) { _, phase in
-        if phase != .inactive { connection.driving.setForeground(phase == .active) }
-        if phase == .active {
-          discovery.activate(onEvent: connection.recordAccessoryEvent)
-          connection.observeAudioRoute()
-        }
-      }
-    }
+
+    .navigationTitle("Diagnóstico")
   }
 
+  private var logSummary: some View {
+    Section("Bitácora local") {
+      LabeledContent("Compilación", value: EcoDesign.build)
+      LabeledContent("Archivo actual", value: log.status.fileName ?? "Sin archivo activo")
+      LabeledContent("Estado", value: log.status.failure ?? (log.status.fileName == nil ? "En espera" : "Guardando"))
+      NavigationLink("Administrar bitácoras") { LogManagementView(log: log) }
+    }
+  }
   private var accessorySection: some View {
     Section {
       LabeledContent("Accesorios visibles", value: "\(discovery.accessories.count)")
@@ -184,5 +127,29 @@ struct DiagnosticsView: View {
   private func displayValue(_ value: String) -> String {
     let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
     return trimmed.isEmpty ? "No disponible" : trimmed
+  }
+}
+
+private struct MusicDiagnosticSummary: View {
+  @ObservedObject var music: AppleMusicNowPlaying
+
+  var body: some View {
+    Section("Apple Music") {
+      LabeledContent("Permiso", value: music.access.rawValue)
+      LabeledContent("Reproducción", value: music.state.playback?.rawValue ?? "Sin reproducción")
+      LabeledContent("Avance disponible", value: music.state.canSeek ? "Sí" : "No")
+      if let message = music.message { Text(message) }
+    }
+  }
+}
+
+private struct GraphicsDiagnosticSummary: View {
+  @ObservedObject var probe: GraphicsProbe
+
+  var body: some View {
+    Section("Gráficos") {
+      LabeledContent("Estado", value: probe.status)
+      LabeledContent("Capacidades", value: probe.capabilitySummary)
+    }
   }
 }

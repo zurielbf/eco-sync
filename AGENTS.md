@@ -1,7 +1,7 @@
 # AGENTS.md — EcoSync
 
 ## Mission
-EcoSync is an experimental, read-only-first iOS companion application for private, personal use with a factory Ford EcoSport 2018 Impulse head unit. The owner verified the initial Ford AppLink / SmartDeviceLink (SDL) connection with the factory unit. ECO-006 adds Apple Maps routes and foreground or active background Core Location guidance, with demonstration navigation still available. The standard and diagnostic MEDIA profiles continue to support Apple Music metadata and controls. Record which features have been demonstrated on the owner's hardware.
+EcoSync is an experimental, read-only-first iOS companion application for private, personal use with a factory Ford EcoSport 2018 Impulse head unit. The owner verified the initial Ford AppLink / SmartDeviceLink (SDL) connection with the factory unit. EcoSync uses Apple Maps routes and foreground or active background Core Location guidance. ECO-008 adds a native four-tab iPhone experience and persistent local diagnostics. The standard and diagnostic MEDIA profiles continue to support Apple Music metadata and controls. Record which features have been demonstrated on the owner's hardware.
 
 EcoSync is installed locally with development signing. App Store publication, TestFlight, commercial distribution, and monetization are outside the project scope.
 
@@ -19,7 +19,7 @@ EcoSync is installed locally with development signing. App Store publication, Te
 2. Do not invent Apple entitlements, Ford app approvals, protocol compatibility, SDK methods, head-unit capabilities or test results. Look up exact APIs from the locally available SDK and official documentation.
 3. Preserve the OEM head unit and vehicle configuration. **No ECU/APIM flashing, CAN injection, diagnostic writes, module coding, hidden-menu changes, jailbreak, or firmware alterations** as part of this project.
 4. Do not attempt to bypass Apple MFi / iAP, code signing, accessory protocol permissions, Ford authorization, or AppLink review requirements.
-5. Label simulated navigation and demo media clearly. Apple Music uses the native Music queue by user authorization. Record metadata, iOS audio route, SDL audio state, and the selected Ford source as separate observations. Keep MapKit data and raw location in memory only for the active route or preview. Treat OBD2 as outside this milestone.
+5. Use Apple Maps, Core Location and Apple Music as the only runtime sources. Keep deterministic fixtures exclusively in test targets. The SDL TCP emulator and parked graphics probes belong under Developer Tools. Apple Music uses the native Music queue with user authorization. Record metadata availability, iOS audio route, SDL audio state and the selected Ford source as separate observations. Keep route geometry and raw location in memory for the active route or preview. Store only bookmark names, search labels and optional Maps place references privately for favorites and recent destinations. Treat OBD2 as outside this milestone.
 6. Avoid collecting or publishing VIN, device identifiers, location, health, contacts or raw diagnostic logs. Mask sensitive information in samples and screenshots.
 7. Use a real physical iPhone for iAP/USB validation. A simulator/emulator success must never be described as actual Ford hardware validation.
 8. Keep changes focused, reversible and testable. Prefer the smallest feature that disproves an assumption early.
@@ -35,6 +35,12 @@ EcoSync is installed locally with development signing. App Store publication, Te
 - Inject navigation and now-playing providers into the driving screen presenter. Use the head unit’s negotiated text fields, current template, and SDL permissions. Keep both sections on one screen, throttle updates, and preserve native Ford audio and button handling.
 - Dependency injection for mock/fake transports; cancellation and reconnect states must be explicit.
 - Minimum iOS version and Xcode/Swift versions should be selected based on the installed tooling and SDK compatibility, then recorded in README.
+
+## iPhone design and persistent diagnostics
+- Use the native SwiftUI Inicio, Navegar, Música and Ajustes tabs in Spanish (Mexico). Share typography, spacing, surface, radius and electric-blue accent tokens through EcoDesign. Respect system light/dark appearance, Dynamic Type, accessible controls and Reduce Motion. Keep high-frequency updates local to the affected values.
+- Use PersistentLog for disk diagnostics. Keep the bounded connection and navigation histories for the diagnostic panels. Serialize file writes off the main thread, use UTC timestamps and session-local sequence numbers, flush on important errors and background transitions, and keep rolled files subject to the user's storage limit.
+- Expose only the user-facing Documents/Logs directory through Files. Keep bookmarks, preferences and staging files in private app storage. Export only through a user-initiated share sheet or document picker.
+- Persist structured diagnostics from controlled text and numeric metrics. Exclude raw SDK payloads, credentials, vehicle/accessory identifiers, destination details, track names and precise GPS coordinates. Report capabilities and timing through safe fields. The SDK log target captures warning/error occurrences and discards its formatted text. Restricted iOS system logs and crash reports remain outside the in-app log.
 
 ## Code conventions
 - 2-space indentation for Swift, JSON, YAML, Markdown code examples where practical.

@@ -43,7 +43,7 @@ enum ConnectionConfiguration {
 
 enum MediaDiagnosticStage: String {
   case idle = "Sin diagnóstico MEDIA"
-  case musicAuthorizationRequired = "Bloqueo local: selección o permiso de Apple Music"
+  case musicAuthorizationRequired = "Bloqueo local: permiso de Apple Music"
   case waitingForTransport = "Esperando transporte"
   case transportOpen = "Transporte abierto; esperando servicio RPC"
   case waitingForRegistration = "Esperando respuesta de registro"
@@ -160,7 +160,7 @@ final class ConnectionService: ObservableObject {
     self.timeout = timeout
     self.supportsAccessory = supportsAccessory
     self.makeSession = makeSession
-    driving = DrivingScreenPresenter(navigationSource: .live, appleMusicClient: appleMusicClient)
+    driving = DrivingScreenPresenter(appleMusicClient: appleMusicClient)
     graphicsProbe.recoverByRegistration = { [weak self] in self?.restoreRegistrationDefault() ?? false }
   }
 
@@ -198,7 +198,7 @@ final class ConnectionService: ObservableObject {
       }
       guard profile != .media || driving.hasAuthorizedMusic else {
         setMediaStage(.musicAuthorizationRequired)
-        fail("Elige Apple Music y autoriza el acceso antes de registrar EcoSync como MEDIA.")
+        fail("Autoriza Apple Music en la pestaña Música antes de registrar EcoSync como MEDIA.")
         return
       }
       configuration = .vehicle(appID: identifier, profile: profile)
@@ -230,7 +230,7 @@ final class ConnectionService: ObservableObject {
   }
 
   func recordAccessoryEvent(_ event: AccessoryDiscoveryEvent) {
-    append(event.message)
+    append(event.message, component: .accessory)
   }
 
   func disconnect() {
@@ -278,7 +278,7 @@ final class ConnectionService: ObservableObject {
   private func setMediaStage(_ stage: MediaDiagnosticStage) {
     guard registrationProfile == .media, mediaStage != stage else { return }
     mediaStage = stage
-    append("MEDIA · \(stage.rawValue) · ruta de audio iOS=\(iosAudioRoute).")
+    append("MEDIA · \(stage.rawValue) · ruta de audio iOS=\(iosAudioRoute).", component: .media)
   }
 
   private func receive(_ event: SessionEvent, sessionID: UUID) {
@@ -326,14 +326,14 @@ final class ConnectionService: ObservableObject {
       fail(message)
     case .transportIssue(let message):
       lastError = message
-      append(message)
+      append(message, severity: .warning)
     case .capabilities(let fields):
       guard state == .registered else { return }
       capabilities = fields
     case .mediaStage(let stage):
       setMediaStage(stage)
     case .diagnostic(let message):
-      append(message)
+      append(message, component: message.hasPrefix("Gráficos ·") ? .graphics : .sdl)
     }
   }
 
@@ -401,11 +401,13 @@ final class ConnectionService: ObservableObject {
 
   private func transition(_ newState: ConnectionState, _ message: String) {
     state = newState
-    append("\(newState.rawValue). \(message)")
+    append("\(newState.rawValue). \(message)", severity: newState == .blocked ? .error : .info)
   }
 
-  private func append(_ message: String) {
-    events.append(ConnectionEvent(message: message))
+  private func append(_ message: String, component: LogComponent = .connection, severity: LogSeverity = .info) {
+    let safe = PersistentLog.redact(message)
+    PersistentLog.shared.record(component, safe, severity: severity)
+    events.append(ConnectionEvent(message: safe))
     if events.count > logLimit {
       events.removeFirst(events.count - logLimit)
     }

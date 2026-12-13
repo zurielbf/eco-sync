@@ -30,10 +30,24 @@
 		8051C9333755C51CE939770B /* DiagnosticsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1746C55F7F7FBE77315C3F72 /* DiagnosticsView.swift */; };
 		872FCCF7AC4565D24518C8F7 /* ConnectionService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C15821F55198740143D957F /* ConnectionService.swift */; };
 		DAA178D251503D54F3056FBA /* EcoSyncApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90F947D7D24A8D6F331AD373 /* EcoSyncApp.swift */; };
+		AFBB924AC4A34916A3269BAD /* PersistentLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = D29243D69BE5455C89156ECB /* PersistentLog.swift */; };
+		79A05CFD3E2D48EE8872F97E /* ProductScreens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6893D8FE41F4460B82BB61DF /* ProductScreens.swift */; };
+		D408E9D67A21434CA3AC92DF /* MusicScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5AACF57F9304327A49641B1 /* MusicScreen.swift */; };
+		670D323ACF25472FA8D4C504 /* LogManagementView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B745CFA44F5747BE8F552538 /* LogManagementView.swift */; };
+		46CB210B66E442BB8CD5F9C8 /* PersistentLogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 057600CA8371410BBB735E96 /* PersistentLogTests.swift */; };
+		EC0080000000000000000001 /* SDLLogCapture.m in Sources */ = {isa = PBXBuildFile; fileRef = EC0080000000000000000002 /* SDLLogCapture.m */; };
+		EC0081000000000000000004 /* PrimaryTabsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC0081000000000000000002 /* PrimaryTabsTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
 		CC46AB4778F6040DF50C8E6B /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 63910E55FFE7F603DBE01DB1 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 03F3090E588425231702BDCF;
+			remoteInfo = EcoSync;
+		};
+		EC0081000000000000000007 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 63910E55FFE7F603DBE01DB1 /* Project object */;
 			proxyType = 1;
@@ -81,6 +95,15 @@
 		D3E088AF1C5671CCBEBB3A34 /* EcoSync.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = EcoSync.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		E2FEFB681A5A6ED3FE775A56 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		F09610C331CBC6184C6FC3F0 /* EcoSyncTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = EcoSyncTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		D29243D69BE5455C89156ECB /* PersistentLog.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PersistentLog.swift; sourceTree = "<group>"; };
+		6893D8FE41F4460B82BB61DF /* ProductScreens.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ProductScreens.swift; sourceTree = "<group>"; };
+		A5AACF57F9304327A49641B1 /* MusicScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MusicScreen.swift; sourceTree = "<group>"; };
+		B745CFA44F5747BE8F552538 /* LogManagementView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LogManagementView.swift; sourceTree = "<group>"; };
+		057600CA8371410BBB735E96 /* PersistentLogTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PersistentLogTests.swift; sourceTree = "<group>"; };
+		EC0080000000000000000002 /* SDLLogCapture.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = SDLLogCapture.m; sourceTree = "<group>"; };
+		EC0080000000000000000003 /* SDLLogCapture.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = SDLLogCapture.h; sourceTree = "<group>"; };
+		EC0081000000000000000002 /* PrimaryTabsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrimaryTabsTests.swift; sourceTree = "<group>"; };
+		EC0081000000000000000003 /* EcoSyncUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = EcoSyncUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -112,6 +135,7 @@
 				CE65732F5A731E33AD16ADA8 /* EcoSync */,
 				74CAA05C6A00DB69C26431E2 /* EcoSyncTests */,
 				CF49732DC6F801AEB32F344F /* Vendor */,
+				EC0081000000000000000001 /* EcoSyncUITests */,
 			);
 			sourceTree = "<group>";
 		};
@@ -120,6 +144,7 @@
 			children = (
 				D3E088AF1C5671CCBEBB3A34 /* EcoSync.app */,
 				F09610C331CBC6184C6FC3F0 /* EcoSyncTests.xctest */,
+				EC0081000000000000000003 /* EcoSyncUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -137,6 +162,7 @@
 			children = (
 				51A125A6C01340BAB73D6D04 /* AccessoryDiscoveryServiceTests.swift */,
 				F712897DE6BF47B99C327B08 /* RouteProgressTests.swift */,
+				057600CA8371410BBB735E96 /* PersistentLogTests.swift */,
 				BF464469F3CB496383CF8CDB /* DrivingScreenTests.swift */,
 				75DE34AEA4A7A7E44BE1D698 /* ConnectionServiceTests.swift */,
 			);
@@ -168,6 +194,12 @@
 				2B94E3BD497F4DEAB5C67288 /* DrivingPreview.swift */,
 				DD770001A000000000000002 /* DrivingVisual.swift */,
 				1746C55F7F7FBE77315C3F72 /* DiagnosticsView.swift */,
+				D29243D69BE5455C89156ECB /* PersistentLog.swift */,
+				6893D8FE41F4460B82BB61DF /* ProductScreens.swift */,
+				A5AACF57F9304327A49641B1 /* MusicScreen.swift */,
+				B745CFA44F5747BE8F552538 /* LogManagementView.swift */,
+				EC0080000000000000000002 /* SDLLogCapture.m */,
+				EC0080000000000000000003 /* SDLLogCapture.h */,
 				90F947D7D24A8D6F331AD373 /* EcoSyncApp.swift */,
 				BA5C1A76F3125BB2E897233C /* SmartDeviceLinkSession.swift */,
 				E2FEFB681A5A6ED3FE775A56 /* Info.plist */,
@@ -183,6 +215,14 @@
 			);
 			name = Vendor;
 			path = Vendor;
+			sourceTree = "<group>";
+		};
+		EC0081000000000000000001 /* EcoSyncUITests */ = {
+			isa = PBXGroup;
+			children = (
+				EC0081000000000000000002 /* PrimaryTabsTests.swift */,
+			);
+			path = EcoSyncUITests;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -224,6 +264,21 @@
 			productReference = F09610C331CBC6184C6FC3F0 /* EcoSyncTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		EC0081000000000000000000 /* EcoSyncUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EC0081000000000000000008 /* Build configuration list for PBXNativeTarget "EcoSyncUITests" */;
+			buildPhases = (
+				EC0081000000000000000005 /* Sources */,
+			);
+			buildRules = ();
+			dependencies = (
+				EC0081000000000000000006 /* PBXTargetDependency */,
+			);
+			name = EcoSyncUITests;
+			productName = EcoSyncUITests;
+			productReference = EC0081000000000000000003 /* EcoSyncUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -250,6 +305,7 @@
 			targets = (
 				03F3090E588425231702BDCF /* EcoSync */,
 				74246850D8BF884EC62FEBDD /* EcoSyncTests */,
+				EC0081000000000000000000 /* EcoSyncUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -289,6 +345,11 @@
 				4C6904E0E2CE42F7A44FB5BB /* DrivingPreview.swift in Sources */,
 				DD770001A000000000000001 /* DrivingVisual.swift in Sources */,
 				8051C9333755C51CE939770B /* DiagnosticsView.swift in Sources */,
+				AFBB924AC4A34916A3269BAD /* PersistentLog.swift in Sources */,
+				79A05CFD3E2D48EE8872F97E /* ProductScreens.swift in Sources */,
+				D408E9D67A21434CA3AC92DF /* MusicScreen.swift in Sources */,
+				670D323ACF25472FA8D4C504 /* LogManagementView.swift in Sources */,
+				EC0080000000000000000001 /* SDLLogCapture.m in Sources */,
 				DAA178D251503D54F3056FBA /* EcoSyncApp.swift in Sources */,
 				2C9121D4F493CBADF3F8761E /* SmartDeviceLinkSession.swift in Sources */,
 			);
@@ -300,8 +361,17 @@
 			files = (
 				51A125A6C01340BAB73D6D03 /* AccessoryDiscoveryServiceTests.swift in Sources */,
 				F712897DE6BF47B99C327B07 /* RouteProgressTests.swift in Sources */,
+				46CB210B66E442BB8CD5F9C8 /* PersistentLogTests.swift in Sources */,
 				F16177D84BD0454D9FC9E6C2 /* DrivingScreenTests.swift in Sources */,
 				7F666F9CAF1645E984BEFB6F /* ConnectionServiceTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		EC0081000000000000000005 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				EC0081000000000000000004 /* PrimaryTabsTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -313,6 +383,11 @@
 			name = EcoSync;
 			target = 03F3090E588425231702BDCF /* EcoSync */;
 			targetProxy = CC46AB4778F6040DF50C8E6B /* PBXContainerItemProxy */;
+		};
+		EC0081000000000000000006 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 03F3090E588425231702BDCF /* EcoSync */;
+			targetProxy = EC0081000000000000000007 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -460,6 +535,7 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				PRODUCT_BUNDLE_IDENTIFIER = com.zurielbf.ecosync;
+				SWIFT_OBJC_BRIDGING_HEADER = EcoSync/SDLLogCapture.h;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;
@@ -478,6 +554,7 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				PRODUCT_BUNDLE_IDENTIFIER = com.zurielbf.ecosync;
+				SWIFT_OBJC_BRIDGING_HEADER = EcoSync/SDLLogCapture.h;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;
@@ -499,6 +576,34 @@
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/EcoSync.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/EcoSync";
 			};
 			name = Debug;
+		};
+		EC0081000000000000000009 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.zurielbf.ecosync.uitests;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = EcoSync;
+			};
+			name = Debug;
+		};
+		EC0081000000000000000010 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.zurielbf.ecosync.uitests;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = EcoSync;
+			};
+			name = Release;
 		};
 /* End XCBuildConfiguration section */
 
@@ -526,6 +631,15 @@
 			buildConfigurations = (
 				596472DA4381881FD75392BE /* Debug */,
 				5D038E622A52891769AB08F9 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		EC0081000000000000000008 /* Build configuration list for PBXNativeTarget "EcoSyncUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EC0081000000000000000009 /* Debug */,
+				EC0081000000000000000010 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

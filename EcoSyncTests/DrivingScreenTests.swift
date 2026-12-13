@@ -55,7 +55,7 @@ final class DrivingScreenTests: XCTestCase {
     XCTAssertTrue(trial.layoutFinished(ticket: ticket, accepted: false, receivedResponse: false))
     XCTAssertTrue(trial.mayNeedLayoutRecovery)
     XCTAssertTrue(trial.layoutIsUnknown)
-    let presenter = DrivingScreenPresenter(interval: 0)
+    let presenter = DrivingScreenPresenter(media: SimulatedNowPlayingProvider(), interval: 0)
     var frames = 0
     presenter.connect { _, done in frames += 1; done(nil) }
     presenter.updateDisplay(activeDisplay)
@@ -77,9 +77,9 @@ final class DrivingScreenTests: XCTestCase {
     let note = try XCTUnwrap(ProbeArt.drivingIcon(.music, size: size).pngData())
     XCTAssertEqual(Set(arrows + [note]).count, 9)
     let nav = NavigationState(status: .running, maneuver: .right, meters: 350, street: "Av. Morelos",
-                              updatedAt: nil, isSimulated: false)
+                              updatedAt: nil)
     let media = NowPlayingState(title: "Pista", artist: "Artista", elapsed: 72, duration: 225)
-    let panel = DrivingVisualContent(navigation: nav, media: media, source: .appleMusic, at: 0)
+    let panel = DrivingVisualContent(navigation: nav, media: media, at: 0)
     XCTAssertEqual(panel.icon, .right)
     XCTAssertEqual(panel.navigation, "350 m | Derecha")
     XCTAssertEqual(panel.detail, "Av. Morelos")
@@ -90,7 +90,7 @@ final class DrivingScreenTests: XCTestCase {
     XCTAssertNotNil(dashboard.pngData())
     var different = nav
     different.maneuver = .left
-    let changed = DrivingVisualContent(navigation: different, media: media, source: .appleMusic, at: 0)
+    let changed = DrivingVisualContent(navigation: different, media: media, at: 0)
     XCTAssertNotEqual(dashboard.pngData(), ProbeArt.dashboard(changed, size: dashboard.size).pngData())
   }
 
@@ -106,17 +106,17 @@ final class DrivingScreenTests: XCTestCase {
 
   func testHybridKeepsBothMediaFieldsAndTextFallbackKeepsFourRows() throws {
     let nav = NavigationState(status: .running, maneuver: .slightRight, meters: 150,
-                              instruction: "Gira levemente a la derecha", updatedAt: nil, isSimulated: false)
+                              instruction: "Gira levemente a la derecha", updatedAt: nil)
     let media = NowPlayingState(title: "Una pista de título bastante largo", artist: "Artista de nombre extenso")
     let fields = (1...4).map { DrivingTextField(number: $0, width: 18) }
     let hybrid = try XCTUnwrap(DrivingFrame.renderVisual(mode: .hybrid, navigation: nav, media: media,
-                                 fields: Array(fields.prefix(3)), mediaSource: .appleMusic, uptime: 0))
+                                 fields: Array(fields.prefix(3)), uptime: 0))
     XCTAssertEqual(hybrid.artwork, .icon(.slightRight))
     XCTAssertTrue(hybrid.lines[1].text.hasPrefix("Una pista"))
     XCTAssertTrue(hybrid.lines[2].text.hasPrefix("Artista"))
     XCTAssertTrue(hybrid.lines.allSatisfy { $0.text.count <= 18 })
     let text = try XCTUnwrap(DrivingFrame.renderVisual(mode: .text, navigation: nav, media: media,
-                                fields: fields, mediaSource: .appleMusic, uptime: 0))
+                                fields: fields, uptime: 0))
     XCTAssertEqual(text.mode, .text)
     XCTAssertEqual(text.lines.count, 4)
     XCTAssertEqual(text.lines[1].text, "")
@@ -154,7 +154,7 @@ final class DrivingScreenTests: XCTestCase {
   }
 
   func testVisualRejectionRestoresTextAndReconnectUsesLatestState() {
-    let presenter = DrivingScreenPresenter(interval: 0)
+    let presenter = DrivingScreenPresenter(media: SimulatedNowPlayingProvider(), interval: 0)
     defer { presenter.disconnect() }
     var frames: [DrivingFrame] = []
     var errors: [String] = []
@@ -190,7 +190,7 @@ final class DrivingScreenTests: XCTestCase {
   }
 
   func testGraphicsProbeSuspendsTextAndResendsLatestFrameOnRestore() {
-    let presenter = DrivingScreenPresenter(interval: 0)
+    let presenter = DrivingScreenPresenter(media: SimulatedNowPlayingProvider(), interval: 0)
     var frames: [DrivingFrame] = []
     presenter.connect { frame, done in frames.append(frame); done(nil) }
     presenter.updateDisplay(activeDisplay)
@@ -243,7 +243,7 @@ final class DrivingScreenTests: XCTestCase {
 
   func testTrackAndManeuverChangesPreserveTheOtherSection() throws {
     let navigation = SimulatedNavigationProvider()
-    let presenter = DrivingScreenPresenter(navigation: navigation)
+    let presenter = DrivingScreenPresenter(navigation: navigation, media: SimulatedNowPlayingProvider())
     presenter.setLineLimit(30)
     presenter.start()
     defer { presenter.reset() }
@@ -268,8 +268,7 @@ final class DrivingScreenTests: XCTestCase {
   func testAppleMusicExternalTrackChangePreservesNavigationAndReconnectRestoresLatestMedia() throws {
     let client = MusicPlaybackStub(access: .authorized)
     client.snapshot = .init(title: "Primera", artist: "Artista A", playback: .playing)
-    let presenter = DrivingScreenPresenter(appleMusicClient: client, interval: 0)
-    presenter.selectMedia(.appleMusic)
+    let presenter = DrivingScreenPresenter(navigation: SimulatedNavigationProvider(), appleMusicClient: client, interval: 0)
     presenter.start()
     defer { presenter.reset() }
     var frames: [DrivingFrame] = []
@@ -277,7 +276,7 @@ final class DrivingScreenTests: XCTestCase {
     presenter.updateDisplay(activeDisplay)
     let initial = try XCTUnwrap(frames.last)
     XCTAssertEqual(initial.lines[0].text, "350 m | Derecha")
-    XCTAssertTrue(initial.lines[1].text.hasPrefix("SIM "))
+    XCTAssertTrue(initial.lines[1].text.contains("Av. Plan"))
     XCTAssertEqual(initial.lines[2].text, "Primera")
 
     client.update(.init(title: "Segunda", artist: "Artista B", playback: .paused))
@@ -300,11 +299,10 @@ final class DrivingScreenTests: XCTestCase {
     XCTAssertNotEqual(presenter.preview?.lines[2], restored.lines[2])
   }
 
-  func testDeniedMusicAccessClearsMetadataAndLeavesMockAvailable() async {
+  func testDeniedMusicAccessClearsMetadataAndDisablesCommands() async {
     let client = MusicPlaybackStub(access: .notDetermined)
     client.snapshot = .init(title: "Información privada", artist: "Artista")
     let presenter = DrivingScreenPresenter(appleMusicClient: client)
-    presenter.selectMedia(.appleMusic)
     await presenter.requestMusicAccess()
 
     XCTAssertEqual(presenter.musicAccess, .denied)
@@ -314,9 +312,37 @@ final class DrivingScreenTests: XCTestCase {
     presenter.nextTrack()
     XCTAssertTrue(client.commands.isEmpty)
 
-    presenter.selectMedia(.demo)
-    presenter.nextTrack()
-    XCTAssertEqual(presenter.media.title, "Camino de regreso")
+  }
+
+  func testRuntimePresenterStartsWithRealNavigationAndAnEmptyAuthorizedMusicQueue() {
+    let client = MusicPlaybackStub(access: .authorized)
+    let presenter = DrivingScreenPresenter(appleMusicClient: client)
+    XCTAssertEqual(presenter.navigation.status, .idle)
+    XCTAssertEqual(presenter.liveNavigation.alternatives.count, 0)
+    XCTAssertEqual(presenter.media, .init())
+    XCTAssertEqual(client.observationCount, 1)
+    presenter.togglePlayback()
+    XCTAssertTrue(client.commands.isEmpty)
+
+    client.update(.init(title: "Pista del sistema", playback: .playing))
+    XCTAssertEqual(presenter.media.title, "Pista del sistema")
+    client.update(.init())
+    XCTAssertNil(presenter.media.title)
+  }
+
+  func testForegroundRefreshPicksUpPermissionAndSeeksOnlyFiniteSeekableTracks() async {
+    let client = MusicPlaybackStub(access: .denied)
+    let presenter = DrivingScreenPresenter(appleMusicClient: client)
+    XCTAssertEqual(presenter.musicAccess, .denied)
+    client.access = .authorized
+    client.snapshot = .init(title: "Grabación", elapsed: 25, duration: 99, canSeek: true)
+    presenter.setForeground(true)
+    XCTAssertEqual(presenter.musicAccess, .authorized)
+    presenter.appleMusic.seek(to: .nan)
+    XCTAssertTrue(client.commands.isEmpty)
+    presenter.appleMusic.seek(to: 200)
+    for _ in 0..<20 where client.commands.isEmpty { await Task.yield() }
+    XCTAssertEqual(client.commands, [.seek(99)])
   }
 
   func testSystemMusicAdapterCanBeReadWithoutPromptingForAuthorization() {
@@ -331,7 +357,6 @@ final class DrivingScreenTests: XCTestCase {
     let client = MusicPlaybackStub(access: .authorized)
     client.snapshot = .init(title: "Primera", artist: "Artista A", playback: .paused)
     let presenter = DrivingScreenPresenter(appleMusicClient: client)
-    presenter.selectMedia(.appleMusic)
 
     let played = expectation(description: "System player reports playing")
     let playback = presenter.$media
@@ -403,7 +428,7 @@ final class DrivingScreenTests: XCTestCase {
     ))
     XCTAssertEqual(compact.layout, .compact)
     XCTAssertEqual(compact.lines.map(\.id), [3])
-    XCTAssertTrue(compact.lines[0].text.hasPrefix("Demo "))
+    XCTAssertTrue(compact.lines[0].text.hasPrefix("350"))
     XCTAssertTrue(compact.lines[0].text.contains("350"))
     XCTAssertTrue(compact.lines[0].text.contains("Amanecer"))
     XCTAssertLessThanOrEqual(compact.lines[0].text.count, 25)
@@ -425,7 +450,7 @@ final class DrivingScreenTests: XCTestCase {
   func testThrottlingCoalescesUpdatesAndDeduplicatesIdenticalFrames() {
     var clock: TimeInterval = 0
     var frames: [DrivingFrame] = []
-    let presenter = DrivingScreenPresenter(now: { clock })
+    let presenter = DrivingScreenPresenter(media: SimulatedNowPlayingProvider(), now: { clock })
     presenter.setLineLimit(30)
     presenter.connect { frame, done in frames.append(frame); done(nil) }
     presenter.updateDisplay(activeDisplay)
@@ -446,7 +471,7 @@ final class DrivingScreenTests: XCTestCase {
 
   func testWaitsForForegroundAndPermissionAndRestoresOnReentry() {
     var frames: [DrivingFrame] = []
-    let presenter = DrivingScreenPresenter(interval: 0)
+    let presenter = DrivingScreenPresenter(media: SimulatedNowPlayingProvider(), interval: 0)
     presenter.connect { frame, done in frames.append(frame); done(nil) }
     presenter.updateDisplay(.init(fields: activeDisplay.fields, hmi: .init(level: "BACKGROUND", context: "MAIN"), showAllowed: true))
     presenter.nextTrack()
@@ -507,7 +532,7 @@ final class DrivingScreenTests: XCTestCase {
   }
 
   func testDisconnectRestoresLatestFrameAndIgnoresOldReply() {
-    let presenter = DrivingScreenPresenter(interval: 0)
+    let presenter = DrivingScreenPresenter(media: SimulatedNowPlayingProvider(), interval: 0)
     presenter.setLineLimit(30)
     var oldReply: ((DrivingShowFailure?) -> Void)?
     presenter.connect { _, done in oldReply = done }
@@ -527,7 +552,7 @@ final class DrivingScreenTests: XCTestCase {
   func testTransientShowRejectionDoesNotLatchDuringContinuousInput() {
     var clock: TimeInterval = 0
     var frames: [DrivingFrame] = []
-    let presenter = DrivingScreenPresenter(now: { clock })
+    let presenter = DrivingScreenPresenter(media: SimulatedNowPlayingProvider(), now: { clock })
     presenter.setLineLimit(30)
     presenter.connect { frame, done in
       frames.append(frame)
@@ -547,7 +572,7 @@ final class DrivingScreenTests: XCTestCase {
 
   func testMissingShowResponseRetriesNewestFrameAndIgnoresLateCompletion() async {
     var clock: TimeInterval = 0
-    let presenter = DrivingScreenPresenter(interval: 0, responseTimeout: 0.01, now: { clock })
+    let presenter = DrivingScreenPresenter(media: SimulatedNowPlayingProvider(), interval: 0, responseTimeout: 0.01, now: { clock })
     presenter.setLineLimit(30)
     defer { presenter.disconnect() }
     var frames: [DrivingFrame] = []
@@ -572,7 +597,7 @@ final class DrivingScreenTests: XCTestCase {
   }
 
   func testThrottledFrameFlushesWithoutFurtherProviderEvents() async {
-    let presenter = DrivingScreenPresenter(interval: 0.04)
+    let presenter = DrivingScreenPresenter(media: SimulatedNowPlayingProvider(), interval: 0.04)
     defer { presenter.disconnect() }
     presenter.setLineLimit(30)
     var frames: [DrivingFrame] = []
@@ -608,7 +633,7 @@ final class DrivingScreenTests: XCTestCase {
   }
 
   func testRejectionSuspendsTrafficUntilTheDisplayContextChanges() {
-    let presenter = DrivingScreenPresenter(interval: 0)
+    let presenter = DrivingScreenPresenter(media: SimulatedNowPlayingProvider(), interval: 0)
     var calls = 0
     presenter.connect { _, done in
       calls += 1
@@ -649,5 +674,91 @@ final class MusicPlaybackStub: SystemPlaybackClient {
   func update(_ snapshot: NowPlayingState) {
     self.snapshot = snapshot
     changed?()
+  }
+}
+
+final class SimulatedNavigationProvider: NavigationProvider {
+  nonisolated init() {}
+  private let route: [(Maneuver, Int, String, String)] = [
+    (.right, 350, "Gira a la derecha", "Av. Plan de Ayala"),
+    (.straight, 1_250, "Sigue por la avenida", "Av. Universidad"),
+    (.left, 200, "Gira a la izquierda", "C. del Bosque"),
+    (.arrival, 100, "Llegarás al destino", "Parque Central")
+  ]
+  private var index = 0
+  private var meters = 350
+  private(set) var state = NavigationState(status: .idle, updatedAt: nil)
+
+  func start() {
+    guard state.status != .running else { return }
+    if state.status == .arrived { reset() }
+    publish(.running)
+  }
+
+  func pause() {
+    guard state.status == .running else { return }
+    publish(.paused)
+  }
+
+  func reset() {
+    index = 0
+    meters = route[0].1
+    state = NavigationState(status: .idle, updatedAt: nil)
+  }
+
+  func advance() {
+    guard state.status == .running else { return }
+    meters = max(0, meters - 50)
+    if meters > 0 {
+      publish(.running)
+    } else if index + 1 < route.count {
+      index += 1
+      meters = route[index].1
+      publish(.running)
+    } else {
+      publish(.arrived)
+    }
+  }
+
+  private func publish(_ status: RouteStatus) {
+    let (maneuver, _, instruction, street) = route[index]
+    state = NavigationState(
+      status: status, maneuver: maneuver, meters: meters,
+      instruction: status == .arrived ? "Llegaste al destino" : instruction,
+      street: street, updatedAt: Date()
+    )
+  }
+}
+
+final class SimulatedNowPlayingProvider: NowPlayingProvider {
+  nonisolated init() {}
+  private let tracks = [
+    ("Amanecer", "Horizonte"),
+    ("Camino de regreso", "Estación Norte"),
+    ("Luces de la ciudad", "Cielo Abierto")
+  ]
+  private var index = 0
+  private var playback = NowPlayingState.Playback.paused
+  private var elapsed: TimeInterval = 72
+  private var sampledAt = ProcessInfo.processInfo.systemUptime
+
+  var state: NowPlayingState {
+    .init(title: tracks[index].0, artist: tracks[index].1, playback: playback,
+          elapsed: elapsed, duration: 225, sampledAt: sampledAt)
+  }
+
+  func togglePlayback() {
+    let time = ProcessInfo.processInfo.systemUptime
+    if playback == .playing { elapsed += time - sampledAt }
+    sampledAt = time
+    playback = playback == .paused ? .playing : .paused
+  }
+  func next() { select((index + 1) % tracks.count) }
+  func previous() { select((index + tracks.count - 1) % tracks.count) }
+
+  private func select(_ index: Int) {
+    self.index = index
+    elapsed = 0
+    sampledAt = ProcessInfo.processInfo.systemUptime
   }
 }

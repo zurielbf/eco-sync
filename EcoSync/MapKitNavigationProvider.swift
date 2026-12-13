@@ -134,8 +134,16 @@ final class NavigationTrace {
 
   @discardableResult
   func record(_ message: String, at time: Date = Date(), fix: Int? = nil, state: Int? = nil,
-              show: Int? = nil) -> Int {
+              show: Int? = nil, severity: LogSeverity = .debug, metrics: [String: Double] = [:]) -> Int {
     nextID += 1
+    let component: LogComponent = show != nil || message.hasPrefix("Show") || message.hasPrefix("Presentador") ? .display
+      : message.hasPrefix("Navegación") ? .navigation : .gps
+    var context = metrics
+    context["traza"] = Double(nextID)
+    context["muestra"] = fix.map(Double.init)
+    context["estadoRuta"] = state.map(Double.init)
+    context["show"] = show.map(Double.init)
+    PersistentLog.shared.record(component, message, severity: severity, at: time, context: context)
     events.append(.init(id: nextID, time: time, message: message, fix: fix, state: state, show: show))
     if events.count > 80 { events.removeFirst() }
     return nextID
@@ -234,7 +242,7 @@ struct GPSDiagnostics {
 
 @MainActor
 final class MapKitNavigationProvider: ObservableObject, NavigationProvider {
-  @Published private(set) var state = NavigationState(status: .idle, updatedAt: nil, isSimulated: false)
+  @Published private(set) var state = NavigationState(status: .idle, updatedAt: nil)
   @Published private(set) var alternatives: [NavigationRoute] = []
   @Published private(set) var selectedRoute: NavigationRoute?
   @Published private(set) var destinationName: String?
@@ -288,6 +296,8 @@ final class MapKitNavigationProvider: ObservableObject, NavigationProvider {
     updateAuthorizationDiagnostics()
     self.location.refreshAvailability()
   }
+
+  func requestLocationAccess() { location.requestPermission() }
 
   func startNavigation(to destination: NavigationDestination) { plan(to: destination) }
   func stopNavigation() { reset() }
@@ -456,7 +466,9 @@ final class MapKitNavigationProvider: ObservableObject, NavigationProvider {
 
   private func receive(_ fix: CLLocation, callback: Int, at receivedAt: Date, allowVoice: Bool) {
     let time = now()
-    let fixID = trace.record("Muestra recibida · callback #\(callback)", at: receivedAt)
+    let fixID = trace.record("Muestra recibida · callback #\(callback)", at: receivedAt, metrics: [
+      "precisionM": fix.horizontalAccuracy, "edadS": time.timeIntervalSince(fix.timestamp)
+    ])
     gps.record(fix)
     if let block = locationBlock {
       trace.record("Validación: \(block.rawValue)", at: time, fix: fixID)
@@ -549,11 +561,13 @@ final class MapKitNavigationProvider: ObservableObject, NavigationProvider {
       let time = route.path.length > 0 ? route.travelTime * remaining / route.path.length : 0
       problem = nil
       gps.stateUpdates += 1
-      let sequence = trace.record("Navegación: progreso actualizado", at: now(), fix: fixID)
+      var metrics = ["avanceM": along, "restanteM": remaining, "desviacionM": deviation, "restanteS": time]
+      metrics["maniobraM"] = distance
+      let sequence = trace.record("Navegación: progreso actualizado", at: now(), fix: fixID, metrics: metrics)
       state = NavigationState(
         status: .running, maneuver: instruction?.maneuver, meters: distance.map { Int($0.rounded()) },
         instruction: instruction.flatMap { $0.text.isEmpty ? nil : $0.text }, street: instruction?.street, updatedAt: fix.timestamp,
-        isSimulated: false, remainingMeters: Int(remaining.rounded()), eta: now().addingTimeInterval(time),
+        remainingMeters: Int(remaining.rounded()), eta: now().addingTimeInterval(time),
         deviationMeters: Int(deviation.rounded()), sequence: sequence
       )
       notifyStateChange()
@@ -573,6 +587,7 @@ final class MapKitNavigationProvider: ObservableObject, NavigationProvider {
     publish(reroute ? .rerouting : .calculating)
     problem = nil
     let requestID = generation
+    let started = ProcessInfo.processInfo.systemUptime
     task = Task { [weak self, directions] in
       do {
         let routes = try await directions.routes(from: fix.coordinate, to: destination, alternatives: !reroute)
@@ -581,6 +596,9 @@ final class MapKitNavigationProvider: ObservableObject, NavigationProvider {
         guard let first = routes.first, first.path.length > 0 else {
           self.routingFailed(reroute: reroute); return
         }
+        self.trace.record("Navegación: rutas calculadas", at: self.now(), metrics: [
+          "duracionMs": (ProcessInfo.processInfo.systemUptime - started) * 1_000, "alternativas": Double(routes.count)
+        ])
         self.selectedRoute = first
         self.alternatives = reroute ? [] : routes
         if reroute {
@@ -605,6 +623,7 @@ final class MapKitNavigationProvider: ObservableObject, NavigationProvider {
   }
 
   private func routingFailed(reroute: Bool) {
+    trace.record("Navegación: Apple Maps no devolvió una ruta utilizable", at: now(), severity: .warning)
     problem = "Apple Maps no pudo obtener una ruta en auto. Revisa la conexión y el destino."
     publish(reroute ? .offRoute : .failed)
     if !reroute { stopLocation() }
@@ -616,7 +635,7 @@ final class MapKitNavigationProvider: ObservableObject, NavigationProvider {
     if status != .running { voice?.stop() }
     gps.stateUpdates += 1
     let sequence = trace.record("Navegación: \(status.rawValue)", at: now(), fix: fixID)
-    state = NavigationState(status: status, updatedAt: nil, isSimulated: false, deviationMeters: meters, sequence: sequence)
+    state = NavigationState(status: status, updatedAt: nil, deviationMeters: meters, sequence: sequence)
     notifyStateChange()
   }
 

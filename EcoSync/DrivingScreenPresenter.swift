@@ -1,18 +1,6 @@
 import Combine
 import Foundation
 
-enum DrivingMediaSource: String, CaseIterable, Identifiable {
-  case demo = "Medios de prueba"
-  case appleMusic = "Apple Music"
-  var id: Self { self }
-}
-
-enum DrivingNavigationSource: String, CaseIterable, Identifiable {
-  case live = "GPS · Apple Maps"
-  case demo = "Ruta de demostración"
-  var id: Self { self }
-}
-
 struct DrivingTextField: Equatable {
   enum Encoding: Equatable { case ascii, latin1, utf8 }
 
@@ -72,13 +60,13 @@ struct DrivingFrame: Equatable {
 
   static func renderVisual(
     mode: DrivingVisualMode, navigation: NavigationState, media: NowPlayingState,
-    fields: [DrivingTextField], mediaSource: DrivingMediaSource, uptime: TimeInterval
+    fields: [DrivingTextField], uptime: TimeInterval
   ) -> Self? {
-    if mode == .text { return render(navigation: navigation, media: media, fields: fields, mediaSource: mediaSource) }
-    let content = DrivingVisualContent(navigation: navigation, media: media, source: mediaSource,
+    if mode == .text { return render(navigation: navigation, media: media, fields: fields) }
+    let content = DrivingVisualContent(navigation: navigation, media: media,
                                        at: uptime, timeStep: 8)
     if mode == .composite { return .init(layout: .composite, lines: [], artwork: .panel(content)) }
-    guard let frame = render(navigation: navigation, media: media, fields: fields, mediaSource: mediaSource) else { return nil }
+    guard let frame = render(navigation: navigation, media: media, fields: fields) else { return nil }
     if frame.lines.count == 3 {
       let supported = fields.filter { (1...4).contains($0.number) && $0.width >= 13 }.sorted { $0.number < $1.number }
       let mediaLines = zip(supported.dropFirst(), [content.title, content.artist]).map { field, value in
@@ -97,8 +85,7 @@ struct DrivingFrame: Equatable {
   }
 
   static func render(
-    navigation: NavigationState, media: NowPlayingState, fields: [DrivingTextField],
-    mediaSource: DrivingMediaSource = .demo
+    navigation: NavigationState, media: NowPlayingState, fields: [DrivingTextField]
   ) -> Self? {
     let fields = fields.filter { (1...4).contains($0.number) && $0.width >= 13 }.sorted { $0.number < $1.number }
     guard let first = fields.first else { return nil }
@@ -112,37 +99,31 @@ struct DrivingFrame: Equatable {
       ? "GPS desactualizado" : navigation.statusText
     let maneuver = (guides ? navigation.maneuver?.rawValue ?? navigation.instruction : nil) ?? status
     let navigationLabel = [distance, maneuver].compactMap { $0 }.joined(separator: " | ")
-    let simMarker = navigation.isSimulated && (navigation.status == .running || navigation.status == .paused)
-    let navigationBudget = first.width - (fields.count < 4 && simMarker ? 4 : 0)
     let next: String
-    if navigation.maneuver == .straight, navigationLabel.count > navigationBudget, let distance {
+    if navigation.maneuver == .straight, navigationLabel.count > first.width, let distance {
       next = "\(distance) | Recto"
     } else {
       next = navigationLabel
     }
-    let routeDetail = guides ? (navigation.street ?? (navigation.isSimulated ? navigation.instruction : nil)) : nil
-    let detail = routeDetail.flatMap { first.prepare($0) == first.prepare(maneuver) ? nil : $0 }
-    let street = detail.map { navigation.isSimulated ? "SIM " + $0 : $0 } ?? ""
-    let trackLine = mediaSource == .demo ? "Demo \(track)" : track
+    let routeDetail = guides ? navigation.street : nil
+    let street = routeDetail.flatMap { first.prepare($0) == first.prepare(maneuver) ? nil : $0 } ?? ""
 
     if fields.count == 1 {
-      let prefix = mediaSource == .demo ? "Demo " : simMarker ? "SIM " : ""
       let separator = " / "
-      let space = first.width - prefix.count - separator.count
+      let space = first.width - separator.count
       guard space >= 10 else { return nil }
       let compactNav = distance?.replacingOccurrences(of: " ", with: "") ?? maneuver
       let left = min(space - 3, compactNav.count)
-      let text = prefix + first.fit(compactNav, width: left)
+      let text = first.fit(compactNav, width: left)
         + separator + first.fit(track, width: space - left)
       return Self(layout: .compact, lines: [.init(id: first.number, text: text)])
     }
 
-    let compactNav = simMarker ? "SIM \(next)" : next
     let values: [String]
     switch fields.count {
-    case 2: values = [compactNav, trackLine]
-    case 3: values = [compactNav, street, trackLine]
-    default: values = [next, street, trackLine, performer]
+    case 2: values = [next, track]
+    case 3: values = [next, street, track]
+    default: values = [next, street, track, performer]
     }
     return Self(layout: fields.count == 4 ? .standard : .compact,
                 lines: zip(fields, values).map { .init(id: $0.number, text: $0.fit($1)) })
@@ -222,10 +203,8 @@ final class DrivingScreenPresenter: ObservableObject {
   typealias Sender = (DrivingFrame, @escaping (DrivingShowFailure?) -> Void) -> Void
 
   @Published private(set) var navigation: NavigationState
-  @Published private(set) var navigationSource: DrivingNavigationSource
   @Published private(set) var media: NowPlayingState
   @Published private(set) var preview: DrivingFrame?
-  @Published private(set) var mediaSource = DrivingMediaSource.demo
   @Published private(set) var lineLimit = 18
   @Published private(set) var musicAccess = MusicAccess.notDetermined
   @Published private(set) var musicMessage: String?
@@ -233,16 +212,10 @@ final class DrivingScreenPresenter: ObservableObject {
   @Published private(set) var visualMode = DrivingVisualMode.text
   @Published private(set) var outputStatus = "Vista previa local"
 
-  private let demoNavigation: any NavigationProvider
   let liveNavigation: MapKitNavigationProvider
-  private var navigationProvider: any NavigationProvider {
-    navigationSource == .live ? liveNavigation : demoNavigation
-  }
+  let appleMusic: AppleMusicNowPlaying
+  private let navigationProvider: any NavigationProvider
   private let mediaProvider: any NowPlayingProvider
-  private let appleMusic: AppleMusicNowPlaying
-  private var activeMedia: any NowPlayingProvider {
-    mediaSource == .appleMusic ? appleMusic : mediaProvider
-  }
   private let now: () -> TimeInterval
   private let interval: TimeInterval
   private var display: DrivingDisplay?
@@ -266,92 +239,53 @@ final class DrivingScreenPresenter: ObservableObject {
   private var generation = UUID()
   private var displayRevision = 0
   private var renderTask: Task<Void, Never>?
-  private var simulationTask: Task<Void, Never>?
   private var visualTick: Task<Void, Never>?
   private var visualFields: [DrivingTextField]?
 
   init(
-    navigation: any NavigationProvider = SimulatedNavigationProvider(),
-    navigationSource: DrivingNavigationSource = .demo,
+    navigation: (any NavigationProvider)? = nil,
     liveNavigation: MapKitNavigationProvider? = nil,
-    media: any NowPlayingProvider = SimulatedNowPlayingProvider(),
+    media: (any NowPlayingProvider)? = nil,
     appleMusicClient: (any SystemPlaybackClient)? = nil,
     interval: TimeInterval = 4,
     responseTimeout: TimeInterval = 20,
     now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
   ) {
-    demoNavigation = navigation
     let live = liveNavigation ?? MapKitNavigationProvider()
     self.liveNavigation = live
-    self.navigationSource = navigationSource
-    mediaProvider = media
     appleMusic = AppleMusicNowPlaying(client: appleMusicClient ?? MusicKitSystemPlaybackClient())
-    self.navigation = navigationSource == .live ? live.state : navigation.state
-    self.media = media.state
+    navigationProvider = navigation ?? live
+    mediaProvider = media ?? appleMusic
+    self.navigation = navigationProvider.state
+    self.media = mediaProvider.state
     self.interval = interval
     self.responseTimeout = responseTimeout
     self.now = now
     appleMusic.changed = { [weak self] in self?.refresh() }
     live.changed = { [weak self] in self?.refresh() }
+    appleMusic.refresh()
     refresh()
-  }
-
-  func selectNavigation(_ source: DrivingNavigationSource) {
-    guard source != navigationSource, !liveNavigation.isNavigating else { return }
-    stopSimulation()
-    navigationProvider.reset()
-    navigationSource = source
-    refresh()
-  }
-
-  func planDestination(_ destination: NavigationDestination) {
-    guard navigationSource == .live else { return }
-    liveNavigation.startNavigation(to: destination)
   }
 
   func setForeground(_ foreground: Bool) {
     liveNavigation.setForeground(foreground)
+    appleMusic.setForeground(foreground)
   }
 
   func start() {
     navigationProvider.start()
     refresh()
-    guard navigationSource == .demo, simulationTask == nil else { return }
-    simulationTask = Task { [weak self] in
-      while !Task.isCancelled {
-        do { try await Task.sleep(for: .seconds(2)) } catch { break }
-        guard let self else { break }
-        self.navigationProvider.advance()
-        self.refresh()
-        if self.navigation.status != .running { break }
-      }
-      if !Task.isCancelled { self?.simulationTask = nil }
-    }
-  }
-
-  func pause() {
-    navigationProvider.pause()
-    stopSimulation()
-    refresh()
   }
 
   func reset() {
     navigationProvider.reset()
-    stopSimulation()
-    refresh()
-  }
-
-  func selectMedia(_ source: DrivingMediaSource) {
-    guard source != mediaSource else { return }
-    mediaSource = source
-    if source == .appleMusic { appleMusic.select() } else { appleMusic.deselect() }
     refresh()
   }
 
   func refreshMusicAccess() { appleMusic.refresh() }
   func requestMusicAccess() async { await appleMusic.requestAccess() }
 
-  var hasAuthorizedMusic: Bool { mediaSource == .appleMusic && musicAccess == .authorized }
+  var hasAuthorizedMusic: Bool { musicAccess == .authorized }
 
   func setLineLimit(_ limit: Int) {
     lineLimit = min(30, max(16, limit))
@@ -359,17 +293,17 @@ final class DrivingScreenPresenter: ObservableObject {
   }
 
   func togglePlayback() {
-    activeMedia.togglePlayback()
+    mediaProvider.togglePlayback()
     refresh()
   }
 
   func nextTrack() {
-    activeMedia.next()
+    mediaProvider.next()
     refresh()
   }
 
   func previousTrack() {
-    activeMedia.previous()
+    mediaProvider.previous()
     refresh()
   }
 
@@ -409,7 +343,8 @@ final class DrivingScreenPresenter: ObservableObject {
         while !Task.isCancelled {
           do { try await Task.sleep(for: .seconds(4)) } catch { return }
           guard let self else { return }
-          if self.mediaSource == .appleMusic { self.appleMusic.refresh() } else { self.refresh() }
+          self.appleMusic.refresh()
+          self.refresh()
         }
       }
     }
@@ -417,7 +352,7 @@ final class DrivingScreenPresenter: ObservableObject {
   }
 
   func latestFrame(for uploaded: DrivingFrame) -> DrivingFrame? {
-    if navigationSource == .live { liveNavigation.advance() }
+    if navigationProvider === liveNavigation { liveNavigation.advance() }
     guard let preview, preview.mode == uploaded.mode else { return nil }
     switch (uploaded.artwork, preview.artwork) {
     case (.panel(let rendered), .panel(let pending)):
@@ -492,7 +427,7 @@ final class DrivingScreenPresenter: ObservableObject {
   }
 
   func flush() {
-    if navigationSource == .live { liveNavigation.advance() }
+    if navigationProvider === liveNavigation { liveNavigation.advance() }
     guard let display, let sender else { setPending("Sin sesión SDL"); return }
     guard let preview else { setPending("Sin plantilla de texto compatible"); return }
     if graphicsSuspended { setPending("Prueba gráfica activa"); return }
@@ -549,7 +484,8 @@ final class DrivingScreenPresenter: ObservableObject {
           self.showStatus.rejected += 1
         }
         self.showStatus.lastError = failure.message
-        self.liveNavigation.trace.record(failure.message, state: stateID, show: showID)
+        self.liveNavigation.trace.record(failure.message, state: stateID, show: showID, severity: .warning,
+                                         metrics: ["duracionMs": (self.now() - time) * 1_000])
         if revision == self.displayRevision {
           self.outputStatus = failure.message
           if failure.retryable {
@@ -571,7 +507,8 @@ final class DrivingScreenPresenter: ObservableObject {
         self.showStatus.lastAcceptedAt = Date()
         self.showStatus.lastAcceptedMode = transmittedFrame.mode
         self.showStatus.lastError = nil
-        self.liveNavigation.trace.record("Show aceptado", state: stateID, show: showID)
+        self.liveNavigation.trace.record("Show aceptado", state: stateID, show: showID,
+                                         metrics: ["duracionMs": (self.now() - time) * 1_000])
         if revision == self.displayRevision {
           self.lastAccepted = transmittedFrame
           self.rejectedFrame = nil
@@ -599,21 +536,21 @@ final class DrivingScreenPresenter: ObservableObject {
 
   private func refresh() {
     let previousSequence = navigation.sequence
-    navigation = navigationProvider.state
-    media = activeMedia.state
-    musicAccess = appleMusic.access
-    musicMessage = appleMusic.message
+    if navigation != navigationProvider.state { navigation = navigationProvider.state }
+    if media != mediaProvider.state { media = mediaProvider.state }
+    if musicAccess != appleMusic.access { musicAccess = appleMusic.access }
+    if musicMessage != appleMusic.message { musicMessage = appleMusic.message }
     let announced = visualFields ?? display?.fields ?? (1...4).map { DrivingTextField(number: $0, width: lineLimit, encoding: .utf8) }
     let fields = announced.map {
       DrivingTextField(number: $0.number, width: min($0.width, lineLimit), encoding: $0.encoding)
     }
     let next = DrivingFrame.renderVisual(mode: visualMode, navigation: navigation, media: media,
-                                         fields: fields, mediaSource: mediaSource, uptime: now())
+                                         fields: fields, uptime: now())
     if next != preview || navigation.sequence != previousSequence {
       liveNavigation.trace.record(next == preview ? "Presentador: texto idéntico" : "Presentador: texto actualizado",
                                   state: navigation.sequence)
     }
-    preview = next
+    if preview != next { preview = next }
     if let display {
       var blockers = display.blockers
       if preview == nil { blockers.append("Espacio de texto compatible insuficiente") }
@@ -631,8 +568,4 @@ final class DrivingScreenPresenter: ObservableObject {
     flush()
   }
 
-  private func stopSimulation() {
-    simulationTask?.cancel()
-    simulationTask = nil
-  }
 }
