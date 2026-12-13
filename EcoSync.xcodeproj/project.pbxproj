@@ -37,6 +37,9 @@
 		46CB210B66E442BB8CD5F9C8 /* PersistentLogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 057600CA8371410BBB735E96 /* PersistentLogTests.swift */; };
 		EC0080000000000000000001 /* SDLLogCapture.m in Sources */ = {isa = PBXBuildFile; fileRef = EC0080000000000000000002 /* SDLLogCapture.m */; };
 		EC0081000000000000000004 /* PrimaryTabsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC0081000000000000000002 /* PrimaryTabsTests.swift */; };
+		1E5F7D90EF6049A2BB315D2A /* PremiumDesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04C91257D0B64E958D903A26 /* PremiumDesign.swift */; };
+		FEFBB977AD154642928DFAB9 /* MusicLibraryScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB3E26CBB4224114AB950A19 /* MusicLibraryScreen.swift */; };
+		736AB4CF56374612A629E3C7 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 00FC9016EB054843AD502C23 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -104,6 +107,9 @@
 		EC0080000000000000000003 /* SDLLogCapture.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = SDLLogCapture.h; sourceTree = "<group>"; };
 		EC0081000000000000000002 /* PrimaryTabsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrimaryTabsTests.swift; sourceTree = "<group>"; };
 		EC0081000000000000000003 /* EcoSyncUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = EcoSyncUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		04C91257D0B64E958D903A26 /* PremiumDesign.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PremiumDesign.swift; sourceTree = "<group>"; };
+		BB3E26CBB4224114AB950A19 /* MusicLibraryScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicLibraryScreen.swift; sourceTree = "<group>"; };
+		00FC9016EB054843AD502C23 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -200,6 +206,9 @@
 				B745CFA44F5747BE8F552538 /* LogManagementView.swift */,
 				EC0080000000000000000002 /* SDLLogCapture.m */,
 				EC0080000000000000000003 /* SDLLogCapture.h */,
+				04C91257D0B64E958D903A26 /* PremiumDesign.swift */,
+				BB3E26CBB4224114AB950A19 /* MusicLibraryScreen.swift */,
+				00FC9016EB054843AD502C23 /* Assets.xcassets */,
 				90F947D7D24A8D6F331AD373 /* EcoSyncApp.swift */,
 				BA5C1A76F3125BB2E897233C /* SmartDeviceLinkSession.swift */,
 				E2FEFB681A5A6ED3FE775A56 /* Info.plist */,
@@ -322,6 +331,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				736AB4CF56374612A629E3C7 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -350,6 +360,8 @@
 				D408E9D67A21434CA3AC92DF /* MusicScreen.swift in Sources */,
 				670D323ACF25472FA8D4C504 /* LogManagementView.swift in Sources */,
 				EC0080000000000000000001 /* SDLLogCapture.m in Sources */,
+				1E5F7D90EF6049A2BB315D2A /* PremiumDesign.swift in Sources */,
+				FEFBB977AD154642928DFAB9 /* MusicLibraryScreen.swift in Sources */,
 				DAA178D251503D54F3056FBA /* EcoSyncApp.swift in Sources */,
 				2C9121D4F493CBADF3F8761E /* SmartDeviceLinkSession.swift in Sources */,
 			);

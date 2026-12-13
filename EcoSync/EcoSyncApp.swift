@@ -10,9 +10,6 @@ struct EcoSyncApp: App {
   @AppStorage("backgroundGuidance") private var background = true
   @AppStorage("voiceGuidance") private var voice = false
   @AppStorage("syncLineLimit") private var lineLimit = 18
-  @State private var tab = EcoTab.home
-  @State private var searchRequested = false
-  @State private var placeRequest: SavedPlace?
   private let log = PersistentLog.shared
 
   init() {
@@ -21,34 +18,8 @@ struct EcoSyncApp: App {
 
   var body: some Scene {
     WindowGroup {
-      TabView(selection: $tab) {
-        NavigationStack {
-          HomeScreen(connection: connection, destinations: destinations, search: {
-            searchRequested = true
-            tab = .navigation
-          }, openMusic: { tab = .music }, openPlace: { place in
-            placeRequest = place
-            tab = .navigation
-          })
-        }
-        .tabItem { Label(EcoTab.home.title, systemImage: "house") }
-        .tag(EcoTab.home)
-
-        NavigationStack {
-          NavigationSetupView(provider: connection.driving.liveNavigation, destinations: destinations,
-                              searchRequested: $searchRequested, placeRequest: $placeRequest)
-        }
-        .tabItem { Label(EcoTab.navigation.title, systemImage: "location") }
-        .tag(EcoTab.navigation)
-
-        NavigationStack { MusicScreen(music: connection.driving.appleMusic) }
-          .tabItem { Label(EcoTab.music.title, systemImage: "music.note") }
-          .tag(EcoTab.music)
-
-        NavigationStack { SettingsScreen(connection: connection, discovery: discovery, log: log) }
-          .tabItem { Label(EcoTab.settings.title, systemImage: "gearshape") }
-          .tag(EcoTab.settings)
-      }
+      ProductTabs(connection: connection, discovery: discovery, destinations: destinations,
+                  navigation: connection.driving.liveNavigation, music: connection.driving.appleMusic, log: log)
       .tint(EcoDesign.accent)
       .preferredColorScheme(appearance.scheme)
       .environment(\.locale, Locale(identifier: "es_MX"))
@@ -86,6 +57,96 @@ struct EcoSyncApp: App {
       }
     @unknown default:
       break
+    }
+  }
+}
+
+struct ProductTabs: View {
+  let connection: ConnectionService
+  let discovery: AccessoryDiscoveryService
+  let destinations: SavedDestinations
+  let navigation: MapKitNavigationProvider
+  @ObservedObject var music: AppleMusicNowPlaying
+  let log: PersistentLog
+  @State private var tab: EcoTab
+  @State private var intent: NavigationIntent?
+
+  init(connection: ConnectionService, discovery: AccessoryDiscoveryService, destinations: SavedDestinations,
+       navigation: MapKitNavigationProvider, music: AppleMusicNowPlaying, log: PersistentLog,
+       initialTab: EcoTab = .home) {
+    self.connection = connection
+    self.discovery = discovery
+    self.destinations = destinations
+    self.navigation = navigation
+    self.music = music
+    self.log = log
+    self._tab = State(initialValue: initialTab)
+  }
+
+  var body: some View {
+    if #available(iOS 26.1, *) {
+      tabs.tabViewBottomAccessory(isEnabled: hasPlayer && tab != .music) {
+        mini(timing: tab == .home)
+      }
+    } else {
+      tabs
+    }
+  }
+
+  private var hasPlayer: Bool { music.access == .authorized && music.state.title != nil }
+
+  private var tabs: some View {
+    TabView(selection: $tab) {
+      NavigationStack {
+        legacyAccessory(timing: true) {
+          HomeScreen(connection: connection, provider: navigation,
+                     destinations: destinations, music: music,
+                     search: { navigate(.search) }, openMusic: { tab = .music },
+                     openShortcut: { navigate(.shortcut($0)) }, openFavorites: { navigate(.favorites) })
+        }
+      }
+      .tabItem { Label(EcoTab.home.title, systemImage: "house") }
+      .tag(EcoTab.home)
+
+      NavigationStack {
+        legacyAccessory {
+          NavigationSetupView(provider: navigation, destinations: destinations, intent: $intent)
+        }
+      }
+      .tabItem { Label(EcoTab.navigation.title, systemImage: "location") }
+      .tag(EcoTab.navigation)
+
+      NavigationStack { MusicScreen(music: music) }
+        .tabItem { Label(EcoTab.music.title, systemImage: "music.note") }
+        .tag(EcoTab.music)
+
+      NavigationStack {
+        legacyAccessory { SettingsScreen(connection: connection, discovery: discovery, log: log) }
+      }
+      .tabItem { Label(EcoTab.settings.title, systemImage: "gearshape") }
+      .tag(EcoTab.settings)
+    }
+  }
+
+  private func navigate(_ destination: NavigationIntent) {
+    intent = destination
+    tab = .navigation
+  }
+
+  private func mini(timing: Bool) -> some View {
+    PersistentMiniPlayer(music: music, showTiming: timing, openMusic: { tab = .music })
+  }
+
+  @ViewBuilder private func legacyAccessory<Content: View>(timing: Bool = false,
+                                                           @ViewBuilder content: () -> Content) -> some View {
+    if #available(iOS 26.1, *) {
+      content()
+    } else {
+      content().safeAreaInset(edge: .bottom, spacing: 0) {
+        if hasPlayer {
+          mini(timing: timing).background(.regularMaterial)
+        }
+      }
     }
   }
 }

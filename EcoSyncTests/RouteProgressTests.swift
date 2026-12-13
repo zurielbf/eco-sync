@@ -1,5 +1,7 @@
 import CoreLocation
 import MapKit
+import SwiftUI
+import UIKit
 import XCTest
 @testable import EcoSync
 
@@ -73,6 +75,58 @@ final class RouteProgressTests: XCTestCase {
     XCTAssertEqual(frames.last?.lines[0].text, "20 m | Derecha")
     XCTAssertEqual(presenter.showStatus.accepted, 5)
     XCTAssertTrue(provider.trace.events.contains { $0.message == "Show aceptado" && $0.state != nil && $0.show != nil })
+  }
+
+  func testProlongedDistractionRetainsLatestFixAndRecoveryNeverUsesStaleGuidance() async throws {
+    let source = LocationFixture(.authorizedWhenInUse)
+    let route = makeRoute([(0, 0), (4_000, 0), (4_000, 1_000)], stops: [
+      .init(offset: 4_000, text: "Gira a la derecha", street: "Avenida de prueba", maneuver: .right)
+    ])
+    var seconds = 0.0
+    let provider = MapKitNavigationProvider(location: source, directions: DirectionsFixture(routes: [route]),
+                                            now: { self.epoch.addingTimeInterval(seconds) })
+    let presenter = DrivingScreenPresenter(liveNavigation: provider, now: { seconds })
+    provider.plan(to: destination())
+    source.onLocation?(fix(0, 0, at: 0))
+    await wait { provider.state.status == .preview }
+    provider.start()
+    defer { presenter.disconnect(); provider.stopNavigation() }
+    var frames: [DrivingFrame] = []
+    presenter.connect { frame, done in frames.append(frame); done(nil) }
+    var display = DrivingDisplay(fields: (1...4).map { .init(number: $0, width: 28, encoding: .utf8) },
+                                 hmi: .init(level: "FULL", context: "MAIN"), showAllowed: true,
+                                 isRPC42: true, distraction: "DD_ON")
+    presenter.updateDisplay(display)
+    for second in 1...232 {
+      seconds = Double(second)
+      source.onLocation?(fix(seconds * 10, 0, at: seconds, course: 90, speed: 10))
+    }
+    XCTAssertEqual(provider.gps.accepted, 232)
+    XCTAssertEqual(frames.count, 0)
+    XCTAssertEqual(presenter.showStatus.pending, "Restricción de distracción SDL: DD_ON")
+    let latest = try XCTUnwrap(presenter.preview)
+    XCTAssertTrue(latest.lines[0].text.contains("Derecha"))
+
+    display = .init(fields: display.fields, hmi: display.hmi, showAllowed: false,
+                    isRPC42: true, distraction: "DD_OFF")
+    presenter.updateDisplay(display)
+    XCTAssertTrue(frames.isEmpty)
+    display = .init(fields: display.fields, hmi: display.hmi, showAllowed: true,
+                    isRPC42: true, distraction: "DD_OFF")
+    presenter.updateDisplay(display)
+    XCTAssertEqual(frames, [latest])
+
+    display.distraction = "DD_ON"
+    presenter.updateDisplay(display)
+    seconds += 85
+    presenter.flush()
+    display.distraction = "DD_OFF"
+    presenter.updateDisplay(display)
+    XCTAssertEqual(frames.count, 2)
+    XCTAssertEqual(provider.state.status, .stale)
+    XCTAssertTrue(frames[1].lines[0].text.contains("GPS"))
+    XCTAssertFalse(frames[1].lines[0].text.contains("Derecha"))
+    XCTAssertEqual(frames[1].lines[1].text, "")
   }
 
   func testLocationBatchProcessesEachFixAndSendsOnlyItsNewestState() async {
@@ -564,6 +618,121 @@ final class RouteProgressTests: XCTestCase {
   private func makeRoute(_ points: [(Double, Double)], stops: [RouteInstruction] = []) -> NavigationRoute {
     let path = RoutePath(points: points.map { MKMapPoint(coordinate($0.0, $0.1)) })
     return .init(path: path, stops: stops, distance: path.length, travelTime: 50)
+  }
+
+  func testPremiumVisualStatesWithIsolatedFixtures() async throws {
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let original = scene.windows.first(where: \.isKeyWindow)
+    let window = UIWindow(windowScene: scene)
+    let preferences = "ECO-009-visual-" + UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: preferences))
+    let destinations = SavedDestinations(defaults: defaults)
+    let session = TestSession()
+    let connection = ConnectionService(supportsAccessory: true) { session }
+    let discovery = AccessoryDiscoveryService(source: SystemExternalAccessorySource())
+    let log = PersistentLog(directory: FileManager.default.temporaryDirectory.appending(path: preferences))
+    let client = MusicPlaybackStub(access: .authorized)
+    let music = AppleMusicNowPlaying(client: client)
+    music.refresh()
+    connection.connectToFord(appID: "1234")
+    session.register()
+    XCTAssertEqual(connection.state, .registered)
+    defer {
+      window.isHidden = true
+      window.rootViewController = nil
+      original?.makeKeyAndVisible()
+      defaults.removePersistentDomain(forName: preferences)
+    }
+
+    let artwork = UIGraphicsImageRenderer(size: CGSize(width: 300, height: 300)).image { drawing in
+      UIColor(red: 0.09, green: 0.15, blue: 0.28, alpha: 1).setFill()
+      drawing.fill(CGRect(x: 0, y: 0, width: 300, height: 300))
+      UIColor(red: 0.96, green: 0.42, blue: 0.56, alpha: 1).setFill()
+      UIBezierPath(ovalIn: CGRect(x: 72, y: 52, width: 176, height: 176)).fill()
+      UIColor(red: 0.32, green: 0.65, blue: 1, alpha: 1).setStroke()
+      let ring = UIBezierPath(ovalIn: CGRect(x: 37, y: 115, width: 174, height: 127))
+      ring.lineWidth = 14
+      ring.stroke()
+    }
+
+    for scheme in [ColorScheme.light, .dark] {
+      let name = scheme == .light ? "light" : "dark"
+      let source = LocationFixture(.authorizedWhenInUse)
+      let route = makeRoute([(0, 0), (350, 0), (350, 300)], stops: [
+        .init(offset: 350, text: "Gira a la derecha", street: "Av. Paseo de la Reforma", maneuver: .right)
+      ])
+      let second = makeRoute([(0, 0), (0, 300), (350, 300)])
+      let provider = MapKitNavigationProvider(location: source, directions: DirectionsFixture(routes: [route, second]),
+                                              now: { self.epoch })
+      func tabs(_ initialTab: EcoTab) -> ProductTabs {
+        ProductTabs(connection: connection, discovery: discovery, destinations: destinations,
+                    navigation: provider, music: music, log: log, initialTab: initialTab)
+      }
+
+      client.update(.init())
+      await capture(tabs(.home), "\(name)-home-connected", in: window, scheme: scheme)
+      await capture(tabs(.music), "\(name)-music-no-playback", in: window, scheme: scheme)
+
+      provider.plan(to: .init(name: "Museo de Arte Moderno", item: .forCurrentLocation()))
+      source.onLocation?(fix(0, 0, at: 0))
+      await wait { provider.state.status == .preview }
+      XCTAssertEqual(provider.alternatives.count, 2)
+      await capture(tabs(.navigation), "\(name)-route-preview", in: window, scheme: scheme)
+
+      provider.start()
+      source.onLocation?(fix(10, 0, at: 0))
+      XCTAssertTrue(provider.isNavigating)
+      XCTAssertEqual(provider.state.maneuver, .right)
+      await capture(tabs(.navigation), "\(name)-route-active", in: window, scheme: scheme)
+
+      client.update(.init(title: "Órbita de medianoche", artist: "Estudio de prueba", playback: .playing,
+                          elapsed: 72, duration: 235, artworkImage: artwork, canSeek: true))
+      await capture(tabs(.home), "\(name)-home-active-mini", in: window, scheme: scheme)
+      await capture(tabs(.music), "\(name)-music-playing", in: window, scheme: scheme)
+
+      let library = NavigationStack {
+        MusicLibraryScreen(music: music, loadPage: { _, _, _ in
+          ([.init(id: "visual-test", title: "Órbita de medianoche", subtitle: "Estudio de prueba",
+                  artwork: nil, action: .play { _ in })], false)
+        })
+      }
+      await capture(library, "\(name)-music-library", in: window, scheme: scheme)
+      XCTAssertTrue(client.commands.isEmpty)
+      provider.stopNavigation()
+    }
+  }
+
+  func testDestinationShortcutsPersistAndCanBeClearedIndependently() throws {
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = SavedDestinations(defaults: defaults)
+    let home = SavedPlace(title: "Lugar de prueba", subtitle: "Casa", mapIdentifier: nil)
+    let work = SavedPlace(title: "Lugar de prueba", subtitle: "Trabajo", mapIdentifier: nil)
+    store.set(home, for: .home)
+    store.set(work, for: .work)
+    let restored = SavedDestinations(defaults: defaults)
+    XCTAssertEqual(restored[.home], home)
+    XCTAssertEqual(restored[.work], work)
+    restored.set(nil, for: .home)
+    XCTAssertNil(SavedDestinations(defaults: defaults)[.home])
+    XCTAssertEqual(SavedDestinations(defaults: defaults)[.work], work)
+  }
+
+  private func capture<Screen: View>(_ screen: Screen, _ name: String, in window: UIWindow,
+                                     scheme: ColorScheme) async {
+    window.overrideUserInterfaceStyle = scheme == .light ? .light : .dark
+    window.rootViewController = UIHostingController(rootView:
+      screen.preferredColorScheme(scheme).environment(\.locale, Locale(identifier: "es_MX"))
+    )
+    window.makeKeyAndVisible()
+    try? await Task.sleep(for: .milliseconds(650))
+    let renderer = UIGraphicsImageRenderer(bounds: window.bounds)
+    let image = renderer.image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
+    let attachment = XCTAttachment(image: image)
+    attachment.name = name
+    attachment.lifetime = .keepAlways
+    add(attachment)
   }
 
   private func coordinate(_ x: Double, _ y: Double) -> CLLocationCoordinate2D {

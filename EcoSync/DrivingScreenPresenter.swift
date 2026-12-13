@@ -2,7 +2,7 @@ import Combine
 import Foundation
 
 struct DrivingTextField: Equatable {
-  enum Encoding: Equatable { case ascii, latin1, utf8 }
+  enum Encoding: String, Equatable { case ascii, latin1, utf8 }
 
   let number: Int
   let width: Int
@@ -60,9 +60,11 @@ struct DrivingFrame: Equatable {
 
   static func renderVisual(
     mode: DrivingVisualMode, navigation: NavigationState, media: NowPlayingState,
-    fields: [DrivingTextField], uptime: TimeInterval
+    fields: [DrivingTextField], uptime: TimeInterval, verifiedGlyphs: Set<String> = [], verifiedMusicGlyphs: Set<String> = []
   ) -> Self? {
-    if mode == .text { return render(navigation: navigation, media: media, fields: fields) }
+    if mode == .text {
+      return render(navigation: navigation, media: media, fields: fields, verifiedGlyphs: verifiedGlyphs, verifiedMusicGlyphs: verifiedMusicGlyphs)
+    }
     let content = DrivingVisualContent(navigation: navigation, media: media,
                                        at: uptime, timeStep: 8)
     if mode == .composite { return .init(layout: .composite, lines: [], artwork: .panel(content)) }
@@ -85,9 +87,10 @@ struct DrivingFrame: Equatable {
   }
 
   static func render(
-    navigation: NavigationState, media: NowPlayingState, fields: [DrivingTextField]
+    navigation: NavigationState, media: NowPlayingState, fields: [DrivingTextField], verifiedGlyphs: Set<String> = [],
+    verifiedMusicGlyphs: Set<String> = []
   ) -> Self? {
-    let fields = fields.filter { (1...4).contains($0.number) && $0.width >= 13 }.sorted { $0.number < $1.number }
+    let fields = usableFields(fields)
     guard let first = fields.first else { return nil }
     let title = media.title?.trimmingCharacters(in: .whitespacesAndNewlines)
     let artist = media.artist?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -98,12 +101,24 @@ struct DrivingFrame: Equatable {
     let status = navigation.status == .stale && first.width < navigation.statusText.count
       ? "GPS desactualizado" : navigation.statusText
     let maneuver = (guides ? navigation.maneuver?.rawValue ?? navigation.instruction : nil) ?? status
-    let navigationLabel = [distance, maneuver].compactMap { $0 }.joined(separator: " | ")
+    let symbol = (guides ? navigation.maneuver : nil).flatMap { ProbeGlyph.direction($0, field: first, verified: verifiedGlyphs) }
+    let plainLabel = [distance, maneuver].compactMap { $0 }.joined(separator: " | ")
     let next: String
-    if navigation.maneuver == .straight, navigationLabel.count > first.width, let distance {
+    if let symbol, let distance {
+      let shortWord: String
+      switch navigation.maneuver {
+      case .slightLeft: shortWord = "Izquierda"
+      case .slightRight: shortWord = "Derecha"
+      case .straight: shortWord = "Recto"
+      default: shortWord = maneuver
+      }
+      let options = ["\(distance) \(symbol) \(maneuver)", "\(distance) \(symbol) \(shortWord)",
+                     "\(distance) \(symbol)"]
+      next = options.first { first.prepare($0).utf16.count <= first.width } ?? plainLabel
+    } else if navigation.maneuver == .straight, plainLabel.count > first.width, let distance {
       next = "\(distance) | Recto"
     } else {
-      next = navigationLabel
+      next = plainLabel
     }
     let routeDetail = guides ? navigation.street : nil
     let street = routeDetail.flatMap { first.prepare($0) == first.prepare(maneuver) ? nil : $0 } ?? ""
@@ -112,7 +127,8 @@ struct DrivingFrame: Equatable {
       let separator = " / "
       let space = first.width - separator.count
       guard space >= 10 else { return nil }
-      let compactNav = distance?.replacingOccurrences(of: " ", with: "") ?? maneuver
+      let shortDistance = distance?.replacingOccurrences(of: " ", with: "")
+      let compactNav = symbol.map { [shortDistance, $0].compactMap { $0 }.joined() } ?? shortDistance ?? maneuver
       let left = min(space - 3, compactNav.count)
       let text = first.fit(compactNav, width: left)
         + separator + first.fit(track, width: space - left)
@@ -123,11 +139,43 @@ struct DrivingFrame: Equatable {
     switch fields.count {
     case 2: values = [next, track]
     case 3: values = [next, street, track]
-    default: values = [next, street, track, performer]
+    default:
+      let musicField = fields[2]
+      let hasRoom = musicField.width >= 9 && musicField.prepare(track).utf16.count > 0
+      let note = title?.isEmpty == false && hasRoom ? ["♫", "♪"].first {
+        verifiedMusicGlyphs.contains($0) && musicField.prepare($0) == $0
+      } : nil
+      values = [next, street, note.map { "\($0) \(track)" } ?? track, performer]
     }
     return Self(layout: fields.count == 4 ? .standard : .compact,
                 lines: zip(fields, values).map { .init(id: $0.number, text: $0.fit($1)) })
   }
+
+  static func usableFields(_ announced: [DrivingTextField]) -> [DrivingTextField] {
+    let fields = announced.filter { (1...4).contains($0.number) && $0.width > 0 }
+      .sorted { $0.number < $1.number }
+    var seen: Set<Int> = []
+    return fields.filter { seen.insert($0.number).inserted }
+  }
+
+  /// Empty values are intentional SDL clears. Never persist street names or Music metadata.
+  func diagnosticPayload(navigation: NavigationState?, media: NowPlayingState?) -> String {
+    let privateFields = lines.map { line in
+      let width = line.text.utf16.count
+      if line.text.isEmpty { return "mainField\(line.id)=\"\"" }
+      if layout == .standard && line.id == 1, !line.text.contains("/"), let navigation,
+         navigation.maneuver != nil || navigation.instruction == nil || ![.running, .paused].contains(navigation.status) {
+        return "mainField1=\"\(line.text)\""
+      }
+      return "mainField\(line.id)=[redactado; \(width) UTF-16]"
+    }
+    let nav = navigation?.status.rawValue ?? "Sin proveedor"
+    let street = navigation?.street?.isEmpty == false ? "presente" : "no informada"
+    let song = media?.title?.isEmpty == false ? "presente" : "no informada"
+    let artist = media?.artist?.isEmpty == false ? "presente" : "no informado"
+    return "\(privateFields.joined(separator: " · ")) · navegación=\(nav) · calle=\(street) · pista=\(song) · artista=\(artist)"
+  }
+
 }
 
 struct DrivingHMIStatus: Equatable {
@@ -149,7 +197,7 @@ struct DrivingDisplay: Equatable {
       && (lastExplicitContext == nil || lastExplicitContext == "MAIN")
   }
 
-  var blockers: [String] {
+  var parkedContextBlockers: [String] {
     var reasons: [String] = []
     if hmi.level != "FULL" {
       reasons.append("Nivel HMI: \(hmi.level ?? "sin informar"); se requiere FULL")
@@ -164,10 +212,11 @@ struct DrivingDisplay: Equatable {
     if let distraction, distraction != "DD_OFF" {
       reasons.append("Restricción de distracción SDL: \(distraction)")
     }
-    if !showAllowed {
-      reasons.append("Show no está autorizado por SDL")
-    }
     return reasons
+  }
+
+  var blockers: [String] {
+    parkedContextBlockers + (showAllowed ? [] : ["Show no está autorizado por SDL"])
   }
 }
 
@@ -241,6 +290,8 @@ final class DrivingScreenPresenter: ObservableObject {
   private var renderTask: Task<Void, Never>?
   private var visualTick: Task<Void, Never>?
   private var visualFields: [DrivingTextField]?
+  private var verifiedGlyphs: Set<String> = []
+  private var verifiedMusicGlyphs: Set<String> = []
 
   init(
     navigation: (any NavigationProvider)? = nil,
@@ -364,6 +415,13 @@ final class DrivingScreenPresenter: ObservableObject {
     }
   }
 
+  func useVerifiedGlyphs(_ symbols: Set<String>, music: Set<String> = []) {
+    guard symbols != verifiedGlyphs || music != verifiedMusicGlyphs else { return }
+    verifiedGlyphs = symbols
+    verifiedMusicGlyphs = music
+    refresh()
+  }
+
   func recordSDKShowDispatch(_ frame: DrivingFrame) {
     lastSentAt = now()
     dispatchedFrame = frame
@@ -379,6 +437,10 @@ final class DrivingScreenPresenter: ObservableObject {
   }
 
   var graphicsOwnsDisplay: Bool { graphicsSuspended && sender != nil }
+
+  var canSendDiagnosticShow: Bool {
+    sender != nil && inFlight == nil && (lastSentAt.map { now() - $0 >= interval } ?? true)
+  }
 
   func reserveGraphicsShow() -> Bool {
     let time = now()
@@ -408,6 +470,8 @@ final class DrivingScreenPresenter: ObservableObject {
     visualTick = nil
     visualMode = .text
     visualFields = nil
+    verifiedGlyphs = []
+    verifiedMusicGlyphs = []
     sender = nil
     onBlockers = nil
     onVisualFailure = nil
@@ -417,7 +481,7 @@ final class DrivingScreenPresenter: ObservableObject {
     display = nil
     lastAccepted = nil
     rejectedFrame = nil
-    lastSentAt = nil
+    // A fresh registration must not shorten the cooldown of a parked probe.
     inFlight = nil
     graphicsSuspended = false
     rejected = false
@@ -545,7 +609,8 @@ final class DrivingScreenPresenter: ObservableObject {
       DrivingTextField(number: $0.number, width: min($0.width, lineLimit), encoding: $0.encoding)
     }
     let next = DrivingFrame.renderVisual(mode: visualMode, navigation: navigation, media: media,
-                                         fields: fields, uptime: now())
+                                         fields: fields, uptime: now(), verifiedGlyphs: verifiedGlyphs,
+                                         verifiedMusicGlyphs: verifiedMusicGlyphs)
     if next != preview || navigation.sequence != previousSequence {
       liveNavigation.trace.record(next == preview ? "Presentador: texto idéntico" : "Presentador: texto actualizado",
                                   state: navigation.sequence)

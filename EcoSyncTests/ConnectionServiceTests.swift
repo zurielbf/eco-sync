@@ -119,7 +119,7 @@ final class ConnectionServiceTests: XCTestCase {
     let previous = TestSession()
     let replacement = TestSession()
     let service = ConnectionService(supportsAccessory: true) { previous.didStop ? replacement : previous }
-    service.connect(mode: .vehicle, host: "", port: "", appID: "1234")
+    service.connectToFord(appID: "1234")
     XCTAssertFalse(service.restoreRegistrationDefault())
     previous.register()
     XCTAssertTrue(service.restoreRegistrationDefault())
@@ -129,22 +129,19 @@ final class ConnectionServiceTests: XCTestCase {
     XCTAssertEqual(service.state, .disconnected)
     previous.finishStopping()
     XCTAssertEqual(replacement.startCount, 1)
-    guard case .vehicle("1234", .standard)? = replacement.configuration else {
+    guard case .vehicle("1234", .media)? = replacement.configuration else {
       return XCTFail("Expected the same vehicle ID and profile")
     }
     replacement.register()
     XCTAssertEqual(service.registration, .accepted)
   }
 
-  func testMediaStagesDistinguishLocalPolicyAndPostRegistration() {
+  func testDefaultMediaRegistrationIsIndependentOfMusicPermissionAndLogsPolicyResult() {
     let music = MusicPlaybackStub(access: .denied)
     let session = TestSession()
     let service = ConnectionService(supportsAccessory: true, appleMusicClient: music) { session }
-    service.connect(mode: .vehicle, host: "", port: "", appID: "1234", profile: .media)
-    XCTAssertEqual(service.mediaStage, .musicAuthorizationRequired)
-    music.access = .authorized
-    service.driving.refreshMusicAccess()
-    service.connect(mode: .vehicle, host: "", port: "", appID: "1234", profile: .media)
+    service.connectToFord(appID: "1234")
+    XCTAssertEqual(session.configuration?.profile, .media)
     XCTAssertEqual(service.mediaStage, .waitingForTransport)
     session.emit(.transportConnected)
     XCTAssertEqual(service.mediaStage, .transportOpen)
@@ -153,39 +150,61 @@ final class ConnectionServiceTests: XCTestCase {
     session.emit(.registrationRejected("DISALLOWED"))
     XCTAssertEqual(service.mediaStage, .policyRejected)
     XCTAssertEqual(service.registration, .rejected)
+    XCTAssertTrue(service.fordConnectionNeedsRetry)
+    XCTAssertTrue(service.events.contains { $0.message.contains("DISALLOWED") })
+    XCTAssertTrue(music.commands.isEmpty)
   }
 
-  func testChangingToMediaRequiresAuthorizationAndCloseCompletion() {
-    let client = MusicPlaybackStub(access: .denied)
-    let original = TestSession()
-    let replacement = TestSession()
-    let service = ConnectionService(supportsAccessory: true, appleMusicClient: client) {
-      original.didStop ? replacement : original
-    }
-    service.connect(mode: .vehicle, host: "", port: "", appID: "1234", profile: .media)
-    XCTAssertEqual(original.startCount, 0)
-    XCTAssertEqual(service.state, .blocked)
+  func testTroubleshootingPreferencePersistsAndNormalFordConnectionsUseMedia() throws {
+    let suite = "EcoSync.ConnectionServiceTests.\(UUID())"
+    let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { preferences.removePersistentDomain(forName: suite) }
+    preferences.set("Sin medios", forKey: "fordProfile")
+    let first = ConnectionService(supportsAccessory: true, preferences: preferences) { TestSession() }
+    XCTAssertEqual(first.troubleshootingProfile, .media)
+    first.troubleshootingProfile = .standard
 
-    service.connect(mode: .vehicle, host: "", port: "", appID: "1234")
-    XCTAssertEqual(original.configuration?.profile, .standard)
-    original.register()
-    service.disconnect()
-    service.connect(mode: .vehicle, host: "", port: "", appID: "1234", profile: .media)
-    XCTAssertEqual(replacement.startCount, 0)
+    let session = TestSession()
+    let relaunched = ConnectionService(supportsAccessory: true, preferences: preferences) { session }
+    XCTAssertEqual(relaunched.troubleshootingProfile, .standard)
+    relaunched.connectForTroubleshooting(appID: "1234")
+    XCTAssertEqual(session.configuration?.profile, .standard)
+    relaunched.disconnect()
+    session.finishStopping()
+    relaunched.connectToFord(appID: "1234")
+    XCTAssertEqual(session.configuration?.profile, .media)
+    XCTAssertEqual(relaunched.troubleshootingProfile, .standard)
+  }
 
-    original.finishStopping()
-    client.access = .authorized
-    service.driving.refreshMusicAccess()
-    service.connect(mode: .vehicle, host: "", port: "", appID: "1234", profile: .media)
-    XCTAssertEqual(replacement.configuration?.profile, .media)
+  func testFordRetryWaitsForCloseAndKeepsMediaAfterRejection() {
+    let first = TestSession()
+    let retry = TestSession()
+    let service = ConnectionService(supportsAccessory: true) { first.didStop ? retry : first }
+    service.connectToFord(appID: "1234")
+    first.emit(.transportConnected)
+    first.emit(.registering)
+    first.emit(.registrationRejected("DISALLOWED"))
+    XCTAssertTrue(service.fordConnectionNeedsRetry)
+    service.connectToFord(appID: "1234")
+    XCTAssertEqual(retry.startCount, 0)
+    first.finishStopping()
+    XCTAssertEqual(retry.startCount, 0)
+    service.connectToFord(appID: "1234")
+    XCTAssertEqual(retry.configuration?.profile, .media)
+    XCTAssertNil(service.lastError)
+
+    retry.register()
+    retry.emit(.disconnected)
+    retry.register()
+    XCTAssertEqual(retry.startCount, 1)
+    XCTAssertEqual(service.registration, .accepted)
     XCTAssertEqual(service.registrationProfile, .media)
-    XCTAssertEqual(service.registration, .idle)
   }
 
   func testDevelopmentIDUsesPhysicalTransportAndPreservesRejection() {
     let session = TestSession()
     let service = ConnectionService(supportsAccessory: true) { session }
-    service.connect(mode: .vehicle, host: "", port: "", appID: ConnectionConfiguration.developmentAppID)
+    service.connectToFord(appID: ConnectionConfiguration.developmentAppID)
 
     guard case .vehicle(let identifier, _)? = session.configuration else {
       return XCTFail("Expected a physical SDL session")
@@ -204,7 +223,7 @@ final class ConnectionServiceTests: XCTestCase {
     let session = TestSession()
     let service = ConnectionService(timeout: .zero, supportsAccessory: true) { session }
     let appID = "private-test-id"
-    service.connect(mode: .vehicle, host: "127.0.0.1", port: "12345", appID: "  \(appID)  ")
+    service.connectToFord(appID: "  \(appID)  ")
 
     guard case .vehicle(let identifier, _)? = session.configuration else {
       return XCTFail("Expected a physical SDL session")
@@ -234,7 +253,7 @@ final class ConnectionServiceTests: XCTestCase {
   func testInvalidPortBlocksWithoutStartingAConnection() {
     let session = TestSession()
     let service = ConnectionService { session }
-    service.connect(mode: .emulator, host: "127.0.0.1", port: "65536", appID: "")
+    service.connectToEmulator(host: "127.0.0.1", port: "65536")
     XCTAssertEqual(service.state, .blocked)
     XCTAssertEqual(session.startCount, 0)
   }
@@ -243,7 +262,7 @@ final class ConnectionServiceTests: XCTestCase {
   func testPhysicalModeCannotUseSimulatorTCP() {
     let session = TestSession()
     let service = ConnectionService { session }
-    service.connect(mode: .vehicle, host: "127.0.0.1", port: "12345", appID: "test-id")
+    service.connectToFord(appID: "test-id")
     XCTAssertEqual(service.state, .blocked)
     XCTAssertEqual(service.mode, .vehicle)
     XCTAssertEqual(session.startCount, 0)
@@ -268,12 +287,12 @@ final class ConnectionServiceTests: XCTestCase {
   }
 
   private func start(_ service: ConnectionService) {
-    service.connect(mode: .emulator, host: "127.0.0.1", port: "12345", appID: "")
+    service.connectToEmulator(host: "127.0.0.1", port: "12345")
   }
 }
 
 @MainActor
-private final class TestSession: SDLSession {
+final class TestSession: SDLSession {
   private var onEvent: ((SessionEvent) -> Void)?
   private var onStop: (() -> Void)?
   private(set) var didStop = false

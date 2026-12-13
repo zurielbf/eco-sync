@@ -14,14 +14,15 @@ struct SDLDisplaySnapshot {
   let graphicSize: CGSize?
   let buttons: [String]
   let menuLayouts: [String]?
+  let mediaClockFormats: [String]
 
   var supportsPNG: Bool { imageTypes.contains("DYNAMIC") && graphicFormats.contains("GRAPHIC_PNG") }
 
   init(legacy: SDLDisplayCapabilities, buttons: [SDLButtonCapabilities] = []) {
     self.init(name: legacy.displayName, templates: legacy.templatesAvailable ?? [],
-              text: legacy.textFields, images: legacy.imageFields ?? [],
-              types: legacy.graphicSupported.boolValue ? ["STATIC", "DYNAMIC"] : ["STATIC"],
-              buttons: buttons, menus: nil)
+              text: EcoSyncSDLTextFields(legacy), images: legacy.imageFields ?? [],
+              types: EcoSyncSDLGraphicsSupported(legacy) ? ["STATIC", "DYNAMIC"] : ["STATIC"],
+              buttons: buttons, menus: nil, mediaClockFormats: EcoSyncSDLClockFormats(legacy).map { $0.rawValue.rawValue })
   }
 
   static func modern(_ displays: [SDLDisplayCapability]?) -> Self? {
@@ -33,11 +34,11 @@ struct SDLDisplaySnapshot {
                 text: window.textFields ?? [], images: window.imageFields ?? [],
                 types: window.imageTypeSupported?.map { $0.rawValue.rawValue } ?? [],
                 buttons: window.buttonCapabilities ?? [],
-                menus: window.menuLayoutsAvailable?.map { $0.rawValue.rawValue })
+                menus: window.menuLayoutsAvailable?.map { $0.rawValue.rawValue }, mediaClockFormats: [])
   }
 
   private init(name: String?, templates: [String], text: [SDLTextField], images: [SDLImageField],
-               types: [String], buttons: [SDLButtonCapabilities], menus: [String]?) {
+               types: [String], buttons: [SDLButtonCapabilities], menus: [String]?, mediaClockFormats: [String]) {
     self.name = name
     self.templates = templates
     textFields = SmartDeviceLinkSession.drivingFields(from: text)
@@ -53,6 +54,90 @@ struct SDLDisplaySnapshot {
     }
     self.buttons = buttons.map { $0.name.rawValue.rawValue }
     menuLayouts = menus
+    self.mediaClockFormats = mediaClockFormats
+  }
+}
+
+/// Remote descriptions may echo RPC parameters. Keep protocol vocabulary and small metrics only.
+enum SDLDiagnosticText {
+  private static let vocabulary = Set("""
+    a an the and are as at by for from in is it of on or to was were with yes no failed failure
+    denied disallowed rejected aborted accepted unsupported supported unavailable unknown invalid
+    incorrect missing ignored image images graphic secondarygraphic primary secondary template
+    templateconfiguration display layout screen field fields mainfield1 mainfield2 mainfield3
+    mainfield4 text data character charset encoding truncated length limit too long short
+    maximum minimum size resolution dimensions width height expected received required actual
+    requested provided fieldwidth exceeds exceeded smaller larger match does not found
+    dynamic static graphic_png graphic_bmp graphic_jpeg png bmp jpeg jpg non_media media
+    graphic_with_text text_with_graphic large_graphic_only default warnings success invalid_data
+    invalid_id invalid_image unsupported_resource char_limit_exceeded generic_error out_of_memory
+    application_not_registered application_registered_already user_disallowed
+    too_many_pending_requests timed_out read write open store storage space available unrecognized
+    file filename bytes byte pixels pixel px kb mb format rpc show putfile setdisplaylayout
+    registerappinterface addcommand getfile listfiles deletefile get_system_capability
+    register registration request response result code correlation connection connected disconnect
+    disconnected transport session protocol service handshake retry retrying timed timeout
+    error warning check processing dropped droppedpacket packet frame buffer disabled enabled
+    permission permissions policy hmi full limited background main dd_on dd_off audible not_audible
+    attenuated iap tcp usb bluetooth compression converted opaque transparent alpha resized
+    scaled scale unsupported charset ascii iso_8859_1 utf_8 lossy partial bulk filename
+    cannot unable could only must can because there this has have send sending sent too many
+    pending failed_to_send file_not_found image_not_found http https empty nil null duplicate
+    parameter parameters module connectionmanager invalid_format exceeded_size rejected_request
+    unrecognized_format unsupported_format unsupported_type type mismatch malformed portion
+    minutes seconds ms older stale active inactive already overflow insufficient response_timeout
+    no_response success warnings  x
+    """.split(whereSeparator: \.isWhitespace).map(String.init))
+  private static let words = try? NSRegularExpression(pattern: "[A-Za-z0-9_]+")
+  private static let embeddedValue = try? NSRegularExpression(
+    pattern: #"(?i)\b(?:title|artist|track|destination|address|payload|message|name|ssid|mainfield[1-4]|text)\s*[:=]|[\[\{<\x22\x27]"#
+  )
+  private static let header = try? NSRegularExpression(
+    pattern: #"^\S+\s+(🔶|❌)\s+\(SDL\)([A-Za-z][A-Za-z0-9 /_-]{0,45})?:(SDL[A-Za-z0-9_]{1,60}|NSMutableDictionary\+Store)(?:\.m)?:([0-9]{1,5})\s+[-–]\s+"#
+  )
+  // Module names from the 7.6.1 public formatter's built-in file map.
+  private static let knownModules: Set<String> = [
+    "RPC", "Protocol", "Dispatcher", "File", "Transport", "Transport/TCP", "Transport/IAP",
+    "Transport/Secondary", "Encryption", "Lifecycle", "System Capability", "Lockscreen",
+    "Audio and Video Streaming", "Video Streaming", "Video Streaming/Transcoding", "Audio Streaming",
+    "Audio Streaming/Transcoding", "Screen", "Screen/TextAndGraphic", "Screen/SoftButton",
+    "Screen/SubscribeButton", "Screen/Alert", "Screen/Menu", "Screen/ChoiceSet", "Utilities"
+  ]
+
+  static func responseInfo(_ raw: String?) -> String? {
+    guard let raw, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+    var safe = PersistentLog.redact(raw)
+    if let marker = embeddedValue?.firstMatch(in: safe, range: NSRange(safe.startIndex..., in: safe)),
+       let range = Range(marker.range, in: safe) {
+      // Preserve the useful prefix, never the echoed value or nested payload.
+      safe = String(safe[..<range.lowerBound]) + " [redactado]"
+    }
+    let tokens = words?.matches(in: safe, range: NSRange(safe.startIndex..., in: safe)) ?? []
+    var result: [String] = []
+    for token in tokens {
+      guard let range = Range(token.range, in: safe) else { continue }
+      let value = String(safe[range])
+      let aMetric = value.count <= 6 && value.utf8.allSatisfy { (48...57).contains($0) }
+      if vocabulary.contains(value.lowercased()) || aMetric { result.append(value) }
+      else if result.last != "[redactado]" { result.append("[redactado]") }
+    }
+    return result.isEmpty ? "[redactado]" : result.joined(separator: " ")
+  }
+
+  static func sdkLog(_ formatted: String) -> (message: String, severity: LogSeverity) {
+    guard let match = header?.firstMatch(in: formatted, range: NSRange(formatted.startIndex..., in: formatted)),
+          let whole = Range(match.range, in: formatted),
+          let file = Range(match.range(at: 3), in: formatted),
+          let line = Range(match.range(at: 4), in: formatted) else {
+      return ("SDL · origen no identificado · mensaje privado omitido.", .warning)
+    }
+    let severity: LogSeverity = Range(match.range(at: 1), in: formatted).map { formatted[$0] == "❌" } == true
+      ? .error : .warning
+    let module = Range(match.range(at: 2), in: formatted).map { String(formatted[$0]) }
+    let category = module.flatMap { knownModules.contains($0) ? $0 : nil } ?? String(formatted[file])
+    let source = "\(formatted[file]):\(formatted[line])"
+    let detail = responseInfo(String(formatted[whole.upperBound...])) ?? "sin detalle"
+    return ("SDL · \(category) · \(source) · \(detail)", severity)
   }
 }
 
@@ -60,17 +145,22 @@ struct SDLResponseSnapshot {
   let accepted: Bool
   let code: String
   let correlation: Double?
+  let info: String?
+  var warning: Bool { !accepted || code == "WARNINGS" }
 
   init(_ response: SDLRPCResponse?, error: Error? = nil) {
-    accepted = response?.success.boolValue == true
+    accepted = (response?.parameters["success"] as? NSNumber)?.boolValue == true
     let sdkError = error as NSError?
-    code = response?.resultCode.rawValue.rawValue
-      ?? sdkError.map { "Error SDK \($0.code)" } ?? "SIN_RESPUESTA"
-    correlation = (response?.correlationID as NSNumber?)?.doubleValue
+    let reported = response?.parameters["resultCode"] as? String
+    code = reported.flatMap { result in
+      result.range(of: #"^[A-Z][A-Z_0-9]{0,40}$"#, options: .regularExpression) == nil ? nil : result
+    } ?? (response == nil ? sdkError.map { "Error SDK \($0.code)" } ?? "SIN_RESPUESTA" : "SIN_RESULTADO")
+    correlation = EcoSyncSDLCorrelation(response)?.doubleValue
+    info = !accepted || code == "WARNINGS" ? SDLDiagnosticText.responseInfo(response?.info) : nil
   }
 
   var description: String {
-    "\(accepted ? "aceptado" : "rechazado o sin respuesta") (\(code))"
+    "\(accepted ? "aceptado" : "rechazado o sin respuesta") (\(code))" + (info.map { " · info: " + $0 } ?? "")
   }
 }
 
@@ -85,7 +175,7 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
   private var isReady = false
   private var lostTransport = false
   private var managerStopped = false
-  private var didAttemptMenu = false
+  private var didCheckLegacyMenu = false
   private var transportGeneration = 0
   private var systemSoftwareVersion: String?
   private var reportedCapabilities: [DiagnosticField] = []
@@ -104,8 +194,9 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
   private var drivingHMI = DrivingHMIStatus()
   private var lastExplicitContext: String?
   private var distraction: String?
+  private var lastDisplayPolicy: String?
   private var reportedDisplaySummary: [DiagnosticField] = []
-  private let menuCommandID: UInt32 = 1
+  private let legacyMenuCommandID: UInt32 = 1
 
   func bindDrivingScreen(_ presenter: DrivingScreenPresenter) {
     driving = presenter
@@ -120,12 +211,14 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
     if configuration.mode == .vehicle { reportAccessoryVisibility() }
     let type = lifecycle.appType.rawValue.rawValue
     let extra = (lifecycle.additionalAppTypes ?? []).map { $0.rawValue.rawValue }.joined(separator: ", ")
-    onEvent(.diagnostic("RegisterAppInterface configurado · perfil=\(configuration.profile.rawValue), transporte=\(configuration.mode.transport), appHMIType=\(type), tipos adicionales=\(extra.isEmpty ? "ninguno" : extra), isMediaApplication=\(lifecycle.isMedia), idioma=ES-MX."))
+    onEvent(.diagnostic("RegisterAppInterface configurado · perfil=\(configuration.profile.title), transporte=\(configuration.mode.transport), appHMIType=\(type), tipos adicionales=\(extra.isEmpty ? "ninguno" : extra), isMediaApplication=\(lifecycle.isMedia), idioma=ES-MX."))
     onEvent(.mediaStage(.waitingForTransport))
+    onEvent(.diagnostic("Menú de EcoSync: cero comandos y cero botones personalizados. Menú y Atrás nativos quedan a cargo de SYNC."))
 
     let logging = SDLLogConfiguration.default()
-    EcoSyncConfigureSDLLogging(logging) {
-      PersistentLog.shared.record(.sdk, "La biblioteca SDL emitió un aviso o error.", severity: .warning)
+    EcoSyncConfigureSDLLogging(logging) { formatted in
+      let entry = SDLDiagnosticText.sdkLog(formatted)
+      PersistentLog.shared.record(.sdk, entry.message, severity: entry.severity)
     }
     let config = SDLConfiguration(
       lifecycle: lifecycle, lockScreen: .disabled(), logging: logging,
@@ -197,6 +290,12 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
   }
 
   private func observeSDK() {
+    let sdkResponses: [Notification.Name: String] = [
+      SDLDidReceivePutFileResponse: "PutFile", SDLDidReceiveListFilesResponse: "ListFiles",
+      SDLDidReceiveDeleteFileResponse: "DeleteFile", SDLDidReceiveSetAppIconResponse: "SetAppIcon",
+      SDLDidReceiveGetSystemCapabilitiesResponse: "GetSystemCapability",
+      SDLDidReceiveUnregisterAppInterfaceResponse: "UnregisterAppInterface"
+    ]
     let names: [Notification.Name] = [
       SDLTransportDidConnect, SDLTransportDidDisconnect, SDLTransportConnectError,
       SDLRPCServiceDidConnect, SDLRPCServiceConnectionDidError,
@@ -204,10 +303,19 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
       .SDLDidChangeHMIStatus, .SDLDidChangeDriverDistractionState,
       .SDLDidChangePermissions, .SDLDidReceiveButtonPress, .SDLDidReceiveButtonEvent
     ]
-    observations = names.map { name in
+    observations = (names + Array(sdkResponses.keys)).map { name in
       NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] notification in
         // Use the notification's display payload on its own queue before the SDK processes later RPCs.
         let payload = notification.userInfo?[SDLNotificationUserInfoObject]
+        if let rpc = sdkResponses[name], let response = payload as? SDLRPCResponse {
+          let snapshot = SDLResponseSnapshot(response)
+          if snapshot.warning {
+            let context = snapshot.correlation.map { ["correlacionSDL": $0] } ?? [:]
+            PersistentLog.shared.record(.sdl, "\(rpc) · notificación SDK: \(snapshot.description)",
+                                        severity: .warning, context: context)
+          }
+          return
+        }
         let registration = payload as? SDLRegisterAppInterfaceResponse
         let legacy = registration?.displayCapabilities.map {
           SDLDisplaySnapshot(legacy: $0, buttons: registration?.buttonCapabilities ?? [])
@@ -255,11 +363,12 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
       drivingHMI = DrivingHMIStatus()
       lastExplicitContext = nil
       distraction = nil
+      lastDisplayPolicy = nil
       reportedDisplaySummary = []
       graphics?.detach()
       driving?.disconnect()
       isReady = false
-      didAttemptMenu = false
+      didCheckLegacyMenu = false
       systemSoftwareVersion = nil
       reportedCapabilities = []
       transportGeneration += 1
@@ -294,7 +403,7 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
       }
     case .SDLDidReceiveSystemCapabilityUpdated:
       if !rpc42, let modern { modernDisplay = modern }
-      if isReady { refreshCapabilitiesAndMenu() }
+      if isReady { refreshCapabilities() }
     case .SDLDidChangeHMIStatus:
       guard let status = notification.userInfo?[SDLNotificationUserInfoObject] as? SDLOnHMIStatus,
             let hmi = Self.drivingStatus(from: status) else { return }
@@ -307,7 +416,7 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
       }
       if isReady {
         reportMediaState()
-        refreshCapabilitiesAndMenu()
+        refreshCapabilities()
       }
     case .SDLDidChangeDriverDistractionState:
       guard let event = notification.userInfo?[SDLNotificationUserInfoObject] as? SDLOnDriverDistraction,
@@ -316,9 +425,9 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
         distraction = state
         onEvent?(.diagnostic("Restricción de distracción SDL: \(state)."))
       }
-      if isReady { refreshCapabilitiesAndMenu() }
+      if isReady { refreshCapabilities() }
     case .SDLDidChangePermissions:
-      if isReady { refreshCapabilitiesAndMenu() }
+      if isReady { refreshCapabilities() }
     case .SDLDidReceiveButtonPress:
       if isReady, let press = notification.userInfo?[SDLNotificationUserInfoObject] as? SDLOnButtonPress {
         onEvent?(.diagnostic("SDL OnButtonPress: \(press.buttonName.rawValue.rawValue) (\(press.buttonPressMode.rawValue.rawValue))."))
@@ -374,7 +483,14 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
       graphics?.attach(manager: manager, driving: driving, mode: connectionMode, legacy: legacyDisplay,
                        isRPC42: rpc42, blockers: { [weak self, weak manager] in
         guard let self, self.isReady, let manager else { return ["Sesión SDL no disponible"] }
-        return self.drivingDisplay(manager: manager).blockers
+        let display = self.drivingDisplay(manager: manager)
+        if display.distraction == nil { return display.blockers + ["Espera DD_OFF para una prueba estacionada"] }
+        return display.blockers
+      }, restorationBlockers: { [weak self, weak manager] in
+        guard let self, self.isReady, let manager else { return ["Sesión SDL no disponible"] }
+        let display = self.drivingDisplay(manager: manager)
+        if display.distraction == nil { return display.parkedContextBlockers + ["Espera DD_OFF para restaurar"] }
+        return display.parkedContextBlockers
       }, log: { [weak self] message in
         guard let self else { return }
         let level = self.drivingHMI.level ?? "ausente"
@@ -386,11 +502,21 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
     onEvent?(.ready)
     onEvent?(.diagnostic("La sesión SDL está lista para consultar capacidades."))
     reportMediaState()
-    refreshCapabilitiesAndMenu()
+    refreshCapabilities()
   }
 
-  private func refreshCapabilitiesAndMenu() {
+  private func refreshCapabilities() {
     guard isReady, let manager else { return }
+    let policy = drivingDisplay(manager: manager)
+    let textPermissions = (1...4).map { field in
+      manager.permissionManager.isPermissionParameterAllowed(.show, parameter: "mainField\(field)") ? "sí" : "no o sin datos"
+    }.joined(separator: "/")
+    let detail = "Política de pantalla · DD=\(policy.distraction ?? "ausente") · HMI=\(policy.hmi.level ?? "ausente") · contexto=\(policy.hmi.context ?? "ausente") · audio=\(policy.hmi.audio ?? "ausente") · permiso Show=\(policy.showAllowed) · campos 1–4=\(textPermissions) · envío=\(policy.blockers.isEmpty ? "elegible" : "retenido")"
+    if detail != lastDisplayPolicy {
+      lastDisplayPolicy = detail
+      onEvent?(.diagnostic(detail))
+    }
+    reportMediaState()
     requestModernDisplayIfAllowed(manager: manager)
     let advertised = modernDisplay ?? legacyDisplay
     var fields: [DiagnosticField] = []
@@ -418,10 +544,15 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
     let drivingFields = advertised?.textFields ?? []
     let newDiagnostics = drivingDiagnostics(manager: manager, display: advertised, drivingFields: drivingFields)
     fields += newDiagnostics
+    fields.append(.init(id: "Plantilla activa de EcoSync", value: graphics?.activeLayoutDescription ?? "Registro · texto"))
+    fields.append(.init(id: "Menú de EcoSync", value: "0 comandos · 0 botones personalizados"))
+    fields.append(.init(id: "Formatos de reloj multimedia", value: announced(advertised?.mediaClockFormats ?? [])))
+    fields.append(.init(id: "Permiso de reloj multimedia", value: manager.permissionManager.isRPCNameAllowed(.setMediaClockTimer) ? "Sí" : "No informado"))
     let snapshot = fields.filter { field in
       ["Versión RPC", "Plantillas", "Campos de texto (ancho × filas)", "Límites de texto usados",
        "Tipos de imagen", "Campos de imagen", "Gráficos dinámicos", "Pulsaciones anunciadas",
-       "Navegación nativa", "RPC de navegación permitidos ahora"].contains(field.id)
+       "Navegación nativa", "RPC de navegación permitidos ahora", "Formatos de reloj multimedia",
+       "Permiso de reloj multimedia"].contains(field.id)
     }
     if snapshot != reportedDisplaySummary {
       reportedDisplaySummary = snapshot
@@ -436,27 +567,30 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
     }
     let display = drivingDisplay(manager: manager, fields: drivingFields)
     graphics?.advanceVisualTransition()
+    guard isReady, onEvent != nil else { return }
     driving?.updateDisplay(display)
     if reportedCapabilities != fields {
       reportedCapabilities = fields
       onEvent?(.capabilities(fields))
     }
 
-    guard manager.hmiLevel == .full, !didAttemptMenu else { return }
-    // Before display capabilities included menu layouts, AddCommand was also used for text menus.
-    if let layouts = advertised?.menuLayouts {
-      guard !layouts.isEmpty else {
-        onEvent?(.diagnostic("El sistema anunció una lista vacía de diseños de menú."))
-        return
-      }
-    } else {
-      guard advertised != nil else {
-        onEvent?(.diagnostic("Sin capacidades anunciadas para la ventana principal. Menú pendiente."))
-        return
+    removeLegacyMenuIfAllowed(manager: manager, display: display)
+  }
+
+  private func removeLegacyMenuIfAllowed(manager: SDLManager, display: DrivingDisplay) {
+    guard connectionMode == .vehicle, rpc42, display.distraction == "DD_OFF", display.parkedContextBlockers.isEmpty,
+          !didCheckLegacyMenu, manager.permissionManager.isRPCNameAllowed(.deleteCommand) else { return }
+    didCheckLegacyMenu = true
+    let generation = transportGeneration
+    onEvent?(.diagnostic("Limpieza de menú EcoSync: DeleteCommand del comando histórico #1."))
+    manager.sendLogged(request: SDLDeleteCommand(id: legacyMenuCommandID), name: "DeleteCommand") {
+      [weak self] _, response, error in
+      let result = SDLResponseSnapshot(response, error: error)
+      DispatchQueue.main.async {
+        guard let self, self.isReady, self.transportGeneration == generation else { return }
+        self.onEvent?(.diagnostic("Comando histórico #1: \(result.description) · Menú nativo pendiente de observación física."))
       }
     }
-    didAttemptMenu = true
-    addMenuEntry(using: manager)
   }
 
   private func requestModernDisplayIfAllowed(manager: SDLManager) {
@@ -472,7 +606,7 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
         guard let self, self.isReady, self.transportGeneration == generation, self.onEvent != nil else { return }
         if let display {
           self.modernDisplay = display
-          self.refreshCapabilitiesAndMenu()
+          self.refreshCapabilities()
         }
       }
     }
@@ -543,8 +677,6 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
       stage = .registeredWaitingForHMI
     } else if !display.showAllowed {
       stage = .registeredDisplayPolicy
-    } else if !display.blockers.isEmpty {
-      stage = .registeredWaitingForHMI
     } else if display.hmi.audio != "AUDIBLE" {
       stage = .registeredWaitingForAudio
     } else {
@@ -634,50 +766,26 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
       onEvent?(.diagnostic("Primer Show enviado al SDK: HMI=FULL, contexto=\(context), campos=\(frame.lines.count)."))
     }
     let generation = transportGeneration
+    let template = graphics?.activeLayoutDescription ?? "Registro · texto"
+    let payload = frame.diagnosticPayload(navigation: driving?.navigation, media: driving?.media)
+    PersistentLog.shared.record(.display, "Show · \(template) · propietario=conducción · Music=\(driving?.musicAccess.rawValue ?? "Sin proveedor") · \(payload)")
     driving?.recordSDKShowDispatch(frame)
     manager.sendLogged(request: rpc, name: "Show") { [weak self] _, response, error in
+      let result = SDLResponseSnapshot(response, error: error)
       DispatchQueue.main.async {
         guard let self, self.isReady, generation == self.transportGeneration, self.onEvent != nil else { return }
-        if response?.success.boolValue == true {
+        if result.accepted {
           if !self.didApplyDrivingFrame {
             self.didApplyDrivingFrame = true
             self.onEvent?(.diagnostic("SYNC aceptó el primer Show de conducción."))
           }
           completion(nil)
         } else {
-          let code = response?.resultCode.rawValue.rawValue ?? self.errorCode(error)
-          let failure = DrivingShowFailure.fromSDL(code: code, receivedResponse: response != nil)
+          let failure = DrivingShowFailure.fromSDL(code: result.code, receivedResponse: response != nil)
           self.onEvent?(.diagnostic(failure.message))
           completion(failure)
         }
         self.graphics?.advanceVisualTransition()
-      }
-    }
-  }
-
-  private func addMenuEntry(using manager: SDLManager) {
-    let title = "EcoSync — Conectado"
-    let generation = transportGeneration
-    let menu = SDLMenuParams(menuName: title)
-    let command = SDLAddCommand(cmdID: menuCommandID, menuParams: menu, vrCommands: nil, cmdIcon: nil, secondaryImage: nil)
-    command.handler = { [weak self] selection in
-      DispatchQueue.main.async {
-        guard let self, self.isReady, self.transportGeneration == generation else { return }
-        self.onEvent?(.diagnostic("Se seleccionó «\(title)» (\(selection.triggerSource.rawValue.rawValue))."))
-      }
-    }
-    onEvent?(.diagnostic("Se solicitó «\(title)» mediante AddCommand."))
-    manager.sendLogged(request: command, name: "AddCommand") { [weak self] _, response, error in
-      DispatchQueue.main.async {
-        guard let self, self.isReady, self.transportGeneration == generation else { return }
-        if let response {
-          let result = response.resultCode.rawValue.rawValue
-          self.onEvent?(.diagnostic(response.success.boolValue
-            ? "El sistema aceptó «\(title)» (\(result))."
-            : "El sistema rechazó el menú (\(result))."))
-        } else {
-          self.onEvent?(.diagnostic("AddCommand terminó sin respuesta (\(self.errorCode(error)))."))
-        }
       }
     }
   }
@@ -712,7 +820,7 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
   private func reportRegistration(_ response: SDLResponseSnapshot) {
     onEvent?(.diagnostic("RegisterAppInterface respuesta · " + response.description))
     PersistentLog.shared.record(.sdl, "RegisterAppInterface: \(response.description)",
-                                severity: response.accepted ? .info : .error,
+                                severity: response.accepted ? (response.warning ? .warning : .info) : .error,
                                 context: response.correlation.map { ["correlacionSDL": $0] } ?? [:])
   }
 
@@ -737,9 +845,9 @@ extension SDLManager {
     send(request: request) { original, response, error in
       let snapshot = SDLResponseSnapshot(response, error: error)
       var context = ["envioUptime": started, "duracionMs": (ProcessInfo.processInfo.systemUptime - started) * 1_000]
-      context["correlacionSDL"] = snapshot.correlation ?? (original?.correlationID as NSNumber?)?.doubleValue
+      context["correlacionSDL"] = snapshot.correlation ?? EcoSyncSDLCorrelation(original)?.doubleValue
       PersistentLog.shared.record(component, "\(name): \(snapshot.description).",
-                                  severity: snapshot.accepted ? .info : .warning, context: context)
+                                  severity: snapshot.warning ? .warning : .info, context: context)
       completion(original, response, error)
     }
   }

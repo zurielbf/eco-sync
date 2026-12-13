@@ -1,5 +1,7 @@
 import Combine
 import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
 import SmartDeviceLink
 import UIKit
 
@@ -8,6 +10,125 @@ enum ProbeTemplate: String, CaseIterable, Identifiable {
   case textWithGraphic = "TEXT_WITH_GRAPHIC"
   case largeGraphic = "LARGE_GRAPHIC_ONLY"
   var id: Self { self }
+}
+
+enum ProbeGraphicObservation: String {
+  case complete = "Flecha y marcas visibles"
+  case partial = "Imagen parcial"
+  case absent = "Imagen no visible"
+}
+
+enum ProbeImageFormat: String, CaseIterable, Identifiable {
+  case png = "PNG"
+  case bmp = "BMP"
+  case jpeg = "JPEG"
+
+  var id: Self { self }
+  var advertisedName: String { "GRAPHIC_" + rawValue }
+  var filenameExtension: String { rawValue.lowercased() }
+  var fileType: SDLFileType {
+    switch self {
+    case .png: .PNG
+    case .bmp: .BMP
+    case .jpeg: .JPEG
+    }
+  }
+  var contentType: UTType {
+    switch self {
+    case .png: .png
+    case .bmp: .bmp
+    case .jpeg: .jpeg
+    }
+  }
+
+  func encode(_ bitmap: CGImage) -> Data? {
+    let data = NSMutableData()
+    guard let encoder = CGImageDestinationCreateWithData(data, contentType.identifier as CFString, 1, nil) else {
+      return nil
+    }
+    let properties = self == .jpeg ? [kCGImageDestinationLossyCompressionQuality: 0.90] as CFDictionary : nil
+    CGImageDestinationAddImage(encoder, bitmap, properties)
+    return CGImageDestinationFinalize(encoder) ? data as Data : nil
+  }
+}
+
+struct ProbeGlyph: Hashable, Identifiable {
+  let text: String
+  var id: String { text }
+  var codepoints: String {
+    text.unicodeScalars.map { String(format: "U+%04X", $0.value) }.joined(separator: " ")
+  }
+
+  static let candidates = [
+    "←", "↑", "→", "↰", "↱", "↖", "↗", "↶", "♪", "♫",
+    "■", "□", "▪", "▫", "▲", "▼", "█", "▀", "▄", "▌", "▐", "▓", "▒", "░",
+    "<", ">", "^", "|", "/", "\\", "+", "#", "<^", "^>", "U", "*"
+  ].map { Self(text: $0) }
+
+  func sample(in field: DrivingTextField) -> String? {
+    let sample = "GLY [\(text)]"
+    guard field.prepare(sample) == sample, sample.utf16.count <= field.width else { return nil }
+    return sample
+  }
+
+  static func direction(_ maneuver: Maneuver, field: DrivingTextField, verified: Set<String>) -> String? {
+    let options: [String]
+    switch maneuver {
+    case .left: options = ["←", "<"]
+    case .right: options = ["→", ">"]
+    case .straight: options = ["↑", "^"]
+    case .slightLeft: options = ["↖", "<^"]
+    case .slightRight: options = ["↗", "^>"]
+    case .uTurn: options = ["↶", "U"]
+    case .arrival: return nil
+    }
+    return options.first { verified.contains($0) && field.prepare($0) == $0 }
+  }
+}
+
+/// Only synthetic characters are stored. The key describes layout fields, not an accessory or driver.
+struct GlyphCalibrationStore {
+  struct Calibration: Codable {
+    var fields: [Int: Set<String>] = [:]
+    var enabled = false
+  }
+
+  var defaults: UserDefaults = .standard
+  private let key = "EcoSync.SYNC42.GlyphCalibration"
+
+  static func scope(isMedia: Bool, fields: [DrivingTextField]) -> String {
+    let layout = DrivingFrame.usableFields(fields).map { "\($0.number)-\($0.width)-\($0.encoding.rawValue)" }
+    return ((isMedia ? ["MEDIA"] : ["DEFAULT"]) + layout).joined(separator: "_")
+  }
+
+  func load(_ scope: String) -> Calibration {
+    guard let data = defaults.data(forKey: key),
+          let all = try? JSONDecoder().decode([String: Calibration].self, from: data),
+          var calibration = all[scope] else { return .init() }
+    let candidates = Set(ProbeGlyph.candidates.map(\.text))
+    calibration.fields = calibration.fields.filter { (1...4).contains($0.key) }
+      .mapValues { $0.intersection(candidates) }
+    return calibration
+  }
+
+  func save(_ calibration: Calibration, scope: String) {
+    var all = defaults.data(forKey: key)
+      .flatMap { try? JSONDecoder().decode([String: Calibration].self, from: $0) } ?? [:]
+    all[scope] = calibration
+    defaults.set(try? JSONEncoder().encode(all), forKey: key)
+  }
+}
+
+enum TextProbeObservation {
+  case glyph(ProbeGlyph, field: Int)
+  case alignment
+
+  var instruction: String {
+    switch self {
+    case .glyph(let glyph, let field): "Compara \(glyph.text) en mainField\(field)."
+    case .alignment: "Compara los corchetes, la alineación y los espacios en los dos renglones."
+    }
+  }
 }
 
 enum ProbeIcon: String, CaseIterable, Identifiable {
@@ -47,6 +168,40 @@ enum DrivingIcon: String, CaseIterable {
 }
 
 enum ProbeArt {
+  /// Registration dimensions describe another template. Use only the selected field's exact pixel size.
+  static func calibration(size: CGSize, format: ProbeImageFormat) -> Data? {
+    guard size.width >= 24, size.height >= 24, size.width <= 2_048, size.height <= 2_048,
+          size.width.rounded() == size.width, size.height.rounded() == size.height,
+          size.width * size.height <= 1_048_576 else { return nil }
+    let image = render(size: size) { context in
+      let h = size.height, w = size.width, mark = min(w, h) * 0.12
+      let inset = max(2, mark * 0.20)
+      context.setStrokeColor(UIColor.white.cgColor)
+      context.setLineWidth(max(2, mark * 0.13))
+      context.stroke(CGRect(x: inset, y: inset, width: w - 2 * inset, height: h - 2 * inset))
+      for origin in [CGPoint(x: 2 * inset, y: 2 * inset), CGPoint(x: w - mark - 2 * inset, y: 2 * inset),
+                     CGPoint(x: 2 * inset, y: h - mark - 2 * inset), CGPoint(x: w - mark - 2 * inset, y: h - mark - 2 * inset)] {
+        for row in 0..<3 {
+          for column in 0..<3 where (row + column) % 2 == 0 {
+            let cell = mark / 3
+            context.setFillColor(UIColor.white.cgColor)
+            context.fill(CGRect(x: origin.x + CGFloat(column) * cell, y: origin.y + CGFloat(row) * cell,
+                                width: cell, height: cell))
+          }
+        }
+      }
+      context.setLineCap(.round)
+      context.setLineJoin(.round)
+      context.setLineWidth(max(3, min(w, h) * 0.085))
+      stroke([(w * 0.74, h * 0.50), (w * 0.26, h * 0.50)], in: context)
+      let head = min(w, h) * 0.16
+      stroke([(w * 0.26 + head, h * 0.50 - head), (w * 0.26, h * 0.50),
+              (w * 0.26 + head, h * 0.50 + head)], in: context)
+    }
+    guard let bitmap = image.cgImage, bitmap.width == Int(size.width), bitmap.height == Int(size.height) else { return nil }
+    return format.encode(bitmap)
+  }
+
   static func size(advertised: CGSize?, composite: Bool) -> CGSize {
     let fallback = composite ? CGSize(width: 192, height: 96) : CGSize(width: 64, height: 64)
     guard let advertised, advertised.width > 0, advertised.height > 0 else { return fallback }
@@ -244,10 +399,30 @@ private struct ProbeLayoutReply {
 final class GraphicsProbe: ObservableObject {
   @Published private(set) var templates: [ProbeTemplate] = []
   @Published private(set) var layout: ProbeTemplate?
+  @Published private(set) var probeFormat: ProbeImageFormat?
   @Published private(set) var isBusy = false
   @Published private(set) var holdsDisplay = false
   @Published private(set) var trial = ParkedGraphicTrial()
   @Published private(set) var physicalObservation = "Sin observación"
+  @Published private(set) var glyphObservation: TextProbeObservation?
+  @Published private(set) var isGlyphProbeActive = false
+  @Published private(set) var verifiedGlyphs: Set<String> = []
+  @Published private(set) var glyphFallbackEnabled = false
+  var glyphFields: [Int] { original.map { DrivingFrame.usableFields($0.textFields).map(\.number) } ?? [] }
+  var canTestGlyphs: Bool { !glyphFields.isEmpty }
+  var canTestAlignment: Bool { glyphFields.contains(1) && glyphFields.contains(2) }
+  var activeLayoutDescription: String {
+    if let layout { return layout.rawValue + " · prueba estacionada" }
+    if let visualTemplate { return visualTemplate.rawValue + " · emulador" }
+    if trial.layoutIsUnknown || visualRestoreRequired { return "Plantilla por restaurar" }
+    return isGlyphProbeActive ? "Registro · prueba de texto" : "Registro · texto"
+  }
+  var allowsExperimentalVisualMode: Bool { visualConnectionMode == .emulator }
+
+  var canUseGlyphFallback: Bool {
+    visualConnectionMode == .vehicle && (calibration.fields[1]?.isEmpty == false || calibration.fields[3]?.isEmpty == false)
+  }
+
   @Published private(set) var manualRecovery = "Sin sesión SDL"
   @Published private(set) var hasObservation = false
   @Published private(set) var capabilitySummary = "Sin datos de SYNC"
@@ -274,10 +449,17 @@ final class GraphicsProbe: ObservableObject {
   private var visualSlot = 0
   private var visualRPC: UUID?
   private var visualDeadline: Task<Void, Never>?
+  private var parkedDeadline: Task<Void, Never>?
+  private var restoreRequested = false
+  private let glyphStore = GlyphCalibrationStore()
+  private var calibrationScope: String?
+  private var calibration = GlyphCalibrationStore.Calibration()
+
 
   private weak var manager: SDLManager?
   private weak var driving: DrivingScreenPresenter?
   private var blockers: (() -> [String])?
+  private var restorationBlockers: (() -> [String])?
   private var log: ((String) -> Void)?
   private var original: SDLDisplaySnapshot?
   private var current: SDLDisplaySnapshot?
@@ -289,22 +471,33 @@ final class GraphicsProbe: ObservableObject {
   private var textSendsAtProbeStart: Int?
 
   func attach(manager: SDLManager, driving: DrivingScreenPresenter?, mode: ConnectionMode,
-              legacy: SDLDisplaySnapshot?, isRPC42: Bool, blockers: @escaping () -> [String], log: @escaping (String) -> Void) {
+              legacy: SDLDisplaySnapshot?, isRPC42: Bool, blockers: @escaping () -> [String],
+              restorationBlockers: @escaping () -> [String], log: @escaping (String) -> Void) {
     detach()
     self.manager = manager
     visualConnectionMode = mode
     self.driving = driving
     self.blockers = blockers
+    self.restorationBlockers = restorationBlockers
     self.log = log
     guard isRPC42, let capabilities = legacy else {
       status = "Esta prueba requiere capacidades de pantalla de RPC 4.2."
       return
     }
     original = capabilities
+    if mode == .vehicle {
+      let scope = GlyphCalibrationStore.scope(isMedia: manager.configuration.lifecycleConfig.isMedia,
+                                              fields: capabilities.textFields)
+      calibrationScope = scope
+      calibration = glyphStore.load(scope)
+      updateGlyphFallback()
+      report("Pantalla de registro · campos=\(glyphFields) · gráficos de conducción desactivados en el Ford físico.")
+    }
     let names = capabilities.templates
     templates = ProbeTemplate.allCases.filter { names.contains($0.rawValue) }
     restoreLayout = Self.advertisedRestore(in: names, isMedia: manager.configuration.lifecycleConfig.isMedia)
-    manualRecovery = restoreLayout.map { "Plantilla anunciada: " + $0 } ?? "Nuevo registro SDL con el mismo perfil"
+    manualRecovery = mode == .vehicle ? "Nuevo registro SDL con el mismo perfil"
+      : restoreLayout.map { "Plantilla anunciada: " + $0 } ?? "Nuevo registro SDL con el mismo perfil"
     describe(capabilities)
     let options = visualOptions
     visualCanStart = canRunParkedProbe && !options.isEmpty
@@ -323,6 +516,15 @@ final class GraphicsProbe: ObservableObject {
 
   func detach() {
     generation = UUID()
+    glyphObservation = nil
+    isGlyphProbeActive = false
+    verifiedGlyphs = []
+    glyphFallbackEnabled = false
+    calibration = .init()
+    calibrationScope = nil
+    parkedDeadline?.cancel()
+    parkedDeadline = nil
+    restoreRequested = false
     visualDeadline?.cancel()
     visualDeadline = nil
     visualRPC = nil
@@ -342,12 +544,14 @@ final class GraphicsProbe: ObservableObject {
     manager = nil
     driving = nil
     blockers = nil
+    restorationBlockers = nil
     log = nil
     original = nil
     current = nil
     restoreLayout = nil
     templates = []
     layout = nil
+    probeFormat = nil
     holdsDisplay = false
     isBusy = false
     trial = ParkedGraphicTrial()
@@ -366,8 +570,9 @@ final class GraphicsProbe: ObservableObject {
     return candidates.first { names.contains($0) }
   }
 
-  func prepare(_ template: ProbeTemplate) {
-    guard canRunParkedProbe, !visualOwnsDisplay, !isBusy, !trial.layoutIsUnknown, templates.contains(template),
+  func prepare(_ template: ProbeTemplate, format: ProbeImageFormat) {
+    guard canRunParkedProbe, !restoreRequested, !visualOwnsDisplay, !isGlyphProbeActive, !isBusy,
+          !trial.layoutIsUnknown, templates.contains(template),
           let manager = permitted(rpc: .setDisplayLayout) else { return }
     guard manager.permissionManager.isRPCNameAllowed(.putFile), manager.permissionManager.isRPCNameAllowed(.show),
           fileManagerReady(manager) else {
@@ -386,62 +591,67 @@ final class GraphicsProbe: ObservableObject {
     hasObservation = false
     physicalObservation = "Sin observación"
     let ticket = trial.begin()
-    report("El presentador de conducción cede la pantalla. Solo se enviará el PNG de prueba.")
+    renewParkedDeadline()
+    report("El presentador de conducción cede la pantalla para probar \(format.rawValue).")
     let operation = startVisualRPC(timeout: 12) { [weak self] in
-      self?.layoutFinished(template, ticket: ticket, reply: nil)
+      self?.layoutFinished(template, format: format, ticket: ticket, reply: nil)
     }
     changeLayout(template.rawValue, manager: manager) { [weak self] reply in
       guard let self, self.endVisualRPC(operation) else { return }
-      self.layoutFinished(template, ticket: ticket, reply: reply)
+      self.layoutFinished(template, format: format, ticket: ticket, reply: reply)
     }
   }
 
-  private func layoutFinished(_ template: ProbeTemplate, ticket: UUID, reply: ProbeLayoutReply?) {
+  private func layoutFinished(_ template: ProbeTemplate, format: ProbeImageFormat, ticket: UUID, reply: ProbeLayoutReply?) {
     let accepted = reply?.response.accepted == true
     guard trial.layoutFinished(ticket: ticket, accepted: accepted, receivedResponse: reply?.receivedResponse == true) else { return }
     guard accepted else {
       isBusy = false
       if !trial.mayNeedLayoutRecovery { resumeText() }
-      report(reply?.receivedResponse == true ? "Cambio de plantilla rechazado. No se envió el PNG."
-             : "No llegó respuesta de plantilla. Usa Restaurar solo texto.")
+      report(reply?.receivedResponse == true ? "Cambio de plantilla rechazado. No se envió la imagen."
+             : "No llegó respuesta de plantilla.")
+      if trial.mayNeedLayoutRecovery { requestParkedRestore("fallo al seleccionar plantilla") }
       return
     }
     layout = template
-    current = reply?.capabilities ?? original
-    if let reported = reply?.capabilities {
-      describe(reported)
+    if restoreRequested {
+      _ = trial.uploadFinished(ticket: ticket, filename: nil)
+      isBusy = false
+      advanceParkedRestore()
+      return
+    }
+    probeFormat = format
+    current = reply?.capabilities
+    if let current {
+      describe(current)
       report("Capacidades devueltas por SetDisplayLayout · " + capabilitySummary)
     } else {
-      report("SetDisplayLayout omitió capacidades. Se consulta el anuncio de registro.")
+      capabilitySummary = "Sin capacidades de la plantilla seleccionada"
     }
-    guard let current, current.supportsPNG else {
+    guard let current, current.imageTypes.contains("DYNAMIC"),
+          current.graphicFormats.contains(format.advertisedName), let size = current.graphicSize else {
       _ = trial.uploadFinished(ticket: ticket, filename: nil)
       isBusy = false
-      report("El campo graphic no admite PNG dinámico en esta plantilla.")
+      report("La respuesta de \(template.rawValue) no anuncia resolución y \(format.rawValue) dinámico. No se envió la imagen.")
+      requestParkedRestore("formato o tamaño de plantilla no confirmado")
       return
     }
-    uploadTestArrow(ticket: ticket)
+    uploadTestArrow(ticket: ticket, size: size, format: format)
   }
 
-  static func testArrowPNG() -> Data? {
-    let side = 185
-    let image = ProbeArt.icon(.left, size: CGSize(width: side, height: side))
-    guard image.cgImage?.width == side, image.cgImage?.height == side, let png = image.pngData(),
-          png.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]), png.count < 48_000 else { return nil }
-    return png
-  }
-
-  private func uploadTestArrow(ticket: UUID) {
-    guard let manager = permitted(rpc: .putFile), fileManagerReady(manager), let png = Self.testArrowPNG() else {
+  private func uploadTestArrow(ticket: UUID, size: CGSize, format: ProbeImageFormat) {
+    guard let manager = permitted(rpc: .putFile), fileManagerReady(manager),
+          let data = ProbeArt.calibration(size: size, format: format) else {
       _ = trial.uploadFinished(ticket: ticket, filename: nil)
       isBusy = false
-      report("No se pudo preparar la carga: revisa PNG, gestor de archivos y permiso PutFile.")
+      report("No se pudo preparar la imagen con la resolución anunciada. No se sustituyó el tamaño.")
+      requestParkedRestore("imagen incompatible con la capacidad anunciada")
       return
     }
-    let name = "eco-left-" + UUID().uuidString.lowercased() + ".png"
-    let request = SDLPutFile(fileName: name, fileType: .PNG, persistentFile: false)
-    request.bulkData = png
-    report("PutFile: \(name) · DYNAMIC · GRAPHIC_PNG 185 × 185 px · \(png.count) B.")
+    let name = "eco-cal-" + String(UUID().uuidString.prefix(8)).lowercased() + "." + format.filenameExtension
+    let request = SDLPutFile(fileName: name, fileType: format.fileType, persistentFile: false)
+    request.bulkData = data
+    report("PutFile: \(name) · \(format.rawValue) opaco \(Int(size.width)) × \(Int(size.height)) px · \(data.count) B.")
     let started = ProcessInfo.processInfo.systemUptime
     let operation = startVisualRPC(timeout: 12) { [weak self] in
       self?.visualUploadMS = self?.elapsed(started)
@@ -466,10 +676,12 @@ final class GraphicsProbe: ObservableObject {
     isBusy = false
     visualUploadStatus = filename == nil ? "Carga fallida" : "Carga aceptada"
     report(detail + (filename == nil ? " Show no enviado." : " Pulsa Enviar flecha a SYNC."))
+    if filename == nil { requestParkedRestore("carga gráfica sin confirmación") }
+    else { advanceParkedRestore() }
   }
 
   func showTestArrow() {
-    guard !isBusy, holdsDisplay, let layout, trial.filename != nil,
+    guard !restoreRequested, !isBusy, holdsDisplay, let layout, trial.filename != nil,
           let manager = permitted(rpc: .show) else { return }
     guard driving?.reserveGraphicsShow() == true else {
       report("Show retenido: espera cuatro segundos y verifica que la prueba conserva la pantalla.")
@@ -483,6 +695,7 @@ final class GraphicsProbe: ObservableObject {
     hasObservation = false
     let started = ProcessInfo.processInfo.systemUptime
     showAt = started
+    renewParkedDeadline()
     lastShow = layout.rawValue + " / " + name
     report("Show mínimo · \(layout.rawValue) · graphic.value=\(name) · imageType=DYNAMIC · isTemplate=false · texto omitido.")
     let operation = startVisualRPC(timeout: 20) { [weak self] in
@@ -504,13 +717,16 @@ final class GraphicsProbe: ObservableObject {
     hasObservation = accepted
     report(message + " " + presenterOwnership + " "
            + (accepted ? "Confirma si la flecha se ve físicamente." : "Flecha sin aceptación."))
+    if !accepted { requestParkedRestore("Show gráfico sin aceptación") }
+    else { advanceParkedRestore() }
   }
 
-  func observe(_ visible: Bool) {
+  func observe(_ observation: ProbeGraphicObservation) {
     guard hasObservation, let layout, let showAt, let lastShow else { return }
     hasObservation = false
-    physicalObservation = visible ? "Flecha visible según el usuario" : "Flecha no visible según el usuario"
-    if let mode = visualConnectionMode, let manager {
+    let visible = observation == .complete
+    physicalObservation = observation.rawValue + " según el usuario"
+    if probeFormat == .png, let mode = visualConnectionMode, let manager {
       let isMedia = manager.configuration.lifecycleConfig.isMedia
       if visible {
         verifiedTemplates[mode, default: [:]][isMedia, default: []].insert(layout)
@@ -523,6 +739,162 @@ final class GraphicsProbe: ObservableObject {
         : "Confirma una flecha visible para habilitar el diseño visual."
     }
     report("\(physicalObservation) · \(lastShow) · \(elapsed(showAt)) ms hasta la observación. " + presenterOwnership)
+    if visualConnectionMode == .vehicle || !visible { requestParkedRestore("observación gráfica registrada") }
+  }
+
+  func testGlyph(_ glyph: ProbeGlyph, field number: Int) {
+    guard let field = original?.textFields.first(where: { $0.number == number }) else { return }
+    guard let sample = glyph.sample(in: field) else {
+      report("Símbolo \(glyph.codepoints) omitido: codificación o ancho incompatible con mainField\(number).")
+      return
+    }
+    sendTextProbe(samples: [number: sample], observation: .glyph(glyph, field: number))
+  }
+
+  func testTextAlignment() {
+    let samples = [1: "|W W  X|", 2: "|I I  X|"]
+    guard let fields = original?.textFields,
+          samples.allSatisfy({ number, text in
+            fields.contains { $0.number == number && text.utf16.count <= $0.width }
+          }) else {
+      report("La alineación requiere mainField1 y mainField2 con espacio para el patrón.")
+      return
+    }
+    sendTextProbe(samples: samples, observation: .alignment)
+  }
+
+  private func sendTextProbe(samples: [Int: String], observation: TextProbeObservation) {
+    guard !visualOwnsDisplay, !restoreRequested, layout == nil, !isBusy, glyphObservation == nil,
+          let manager = permitted(rpc: .show), let driving, let fields = original?.textFields else { return }
+    guard driving.canSendDiagnosticShow else {
+      report("Espera cuatro segundos y la respuesta del Show anterior.")
+      return
+    }
+    let request = SDLShow()
+    for field in DrivingFrame.usableFields(fields) {
+      let text = samples[field.number] ?? ""
+      switch field.number {
+      case 1: request.mainField1 = text
+      case 2: request.mainField2 = text
+      case 3: request.mainField3 = text
+      case 4: request.mainField4 = text
+      default: break
+      }
+    }
+    let payload = EcoSyncSDLSerializedParameters(request)
+    guard samples.allSatisfy({ payload["mainField\($0.key)"] as? String == $0.value }) else {
+      report("La serialización del SDK cambió el patrón. Show omitido.")
+      return
+    }
+    if !isGlyphProbeActive {
+      guard driving.suspendForGraphics() else { return }
+      isGlyphProbeActive = true
+      holdsDisplay = true
+    }
+    guard driving.reserveGraphicsShow() else { return }
+    isBusy = true
+    renewParkedDeadline()
+    let exact = DrivingFrame.usableFields(fields).map {
+      "mainField\($0.number)=\(String(reflecting: payload["mainField\($0.number)"] as? String ?? ""))"
+    }.joined(separator: " · ")
+    report("Show de prueba · serialización SDK · \(exact)")
+    let token = startVisualRPC(timeout: 20) { [weak self] in
+      self?.isBusy = false
+      self?.requestParkedRestore("Show de texto de prueba sin respuesta")
+    }
+    manager.sendLogged(request: request, name: "Show glifo", component: .graphics) { [weak self] original, response, error in
+      let snapshot = SDLResponseSnapshot(response, error: error)
+      let encoded = (original as? SDLShow).map(EcoSyncSDLSerializedParameters)
+      let matches = samples.allSatisfy { encoded?["mainField\($0.key)"] as? String == $0.value }
+      DispatchQueue.main.async {
+        guard let self, self.endVisualRPC(token) else { return }
+        self.isBusy = false
+        self.report("Show de prueba \(snapshot.description) · texto correlacionado=\(matches).")
+        if snapshot.accepted && matches && !self.restoreRequested {
+          self.glyphObservation = observation
+        } else {
+          self.requestParkedRestore("prueba de texto sin confirmación")
+        }
+      }
+    }
+  }
+
+  func observeGlyph(rendered: Bool) {
+    guard let observation = glyphObservation, (blockers?() ?? ["Sin sesión"]).isEmpty else { return }
+    glyphObservation = nil
+    switch observation {
+    case .glyph(let glyph, let field):
+      if let scope = calibrationScope {
+        if rendered { calibration.fields[field, default: []].insert(glyph.text) }
+        else { calibration.fields[field]?.remove(glyph.text) }
+        glyphStore.save(calibration, scope: scope)
+        updateGlyphFallback()
+      }
+      report("Símbolo \(glyph.codepoints) en mainField\(field) · observación=\(rendered ? "visible y correcto" : "ausente o distinto").")
+    case .alignment:
+      report("Patrón de dos renglones · observación=\(rendered ? "extremos alineados y espacios visibles" : "desalineado, recortado o sin espacios").")
+    }
+    renewParkedDeadline()
+  }
+
+  func setGlyphFallback(_ enabled: Bool) {
+    guard let scope = calibrationScope else { return }
+    calibration.enabled = enabled && canUseGlyphFallback
+    glyphStore.save(calibration, scope: scope)
+    updateGlyphFallback()
+  }
+
+  private func updateGlyphFallback() {
+    verifiedGlyphs = Set(calibration.fields.values.flatMap { $0 })
+    glyphFallbackEnabled = calibration.enabled && canUseGlyphFallback
+    driving?.useVerifiedGlyphs(glyphFallbackEnabled ? calibration.fields[1, default: []] : [],
+                               music: glyphFallbackEnabled ? calibration.fields[3, default: []] : [])
+  }
+
+  func recordTextVisibility(_ count: Int) {
+    guard !holdsDisplay, !visualOwnsDisplay, visualConnectionMode == .vehicle,
+          (0...4).contains(count), (blockers?() ?? ["Sin sesión"]).isEmpty else { return }
+    report("Texto de registro: observación física de \(count) renglones · anunciados=\(glyphFields) · Show del presentador aceptados=\(driving?.showStatus.accepted ?? 0).")
+  }
+
+  func finishGlyphProbe() {
+    guard isGlyphProbeActive, !isBusy else { return }
+    glyphObservation = nil
+    isGlyphProbeActive = false
+    resumeText()
+  }
+
+  func requestRegistrationText() {
+    guard !isBusy, !holdsDisplay, !visualOwnsDisplay, restorationBlockers?().isEmpty == true else {
+      report("El texto de registro requiere SYNC activo y DD_OFF.")
+      return
+    }
+    restoreRegistrationDefault()
+  }
+
+  func requestParkedRestore(_ reason: String) {
+    guard holdsDisplay else { return }
+    if !restoreRequested { report("Volver a texto de registro: \(reason).") }
+    restoreRequested = true
+    advanceParkedRestore()
+  }
+
+  private func renewParkedDeadline() {
+    parkedDeadline?.cancel()
+    parkedDeadline = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(45)) } catch { return }
+      self?.requestParkedRestore("venció el tiempo de la prueba estacionada")
+    }
+  }
+
+  private func advanceParkedRestore() {
+    guard restoreRequested, !isBusy, visualRPC == nil else { return }
+    if isGlyphProbeActive { finishGlyphProbe() }
+    else if holdsDisplay {
+      guard restorationBlockers?().isEmpty == true else { return }
+      restoreRequested = false
+      restore()
+    }
   }
 
   private var presenterOwnership: String {
@@ -531,9 +903,14 @@ final class GraphicsProbe: ObservableObject {
   }
 
   func restore() {
-    guard !visualOwnsDisplay, holdsDisplay, !isBusy else { return }
+    guard !visualOwnsDisplay, !isGlyphProbeActive, holdsDisplay, !isBusy else { return }
     guard trial.mayNeedLayoutRecovery else { resumeText(); return }
-    guard !trial.layoutIsUnknown, let restoreLayout, let manager = permitted(rpc: .setDisplayLayout) else {
+    guard restorationBlockers?().isEmpty == true else {
+      report("Restauración pendiente hasta que SYNC permita una prueba estacionada.")
+      return
+    }
+    guard visualConnectionMode != .vehicle, !trial.layoutIsUnknown, let restoreLayout,
+          let manager = permitted(rpc: .setDisplayLayout) else {
       restoreRegistrationDefault()
       return
     }
@@ -545,13 +922,19 @@ final class GraphicsProbe: ObservableObject {
     changeLayout(restoreLayout, manager: manager) { [weak self] reply in
       guard let self, self.endVisualRPC(operation) else { return }
       self.isBusy = false
-      if reply?.response.accepted == true { self.resumeText() }
+      if reply?.response.accepted == true, let original = self.original,
+         reply?.capabilities?.textFields == original.textFields { self.resumeText() }
       else { self.restoreRegistrationDefault() }
     }
   }
 
   private func restoreRegistrationDefault() {
     preferredVisual = nil
+    guard restorationBlockers?().isEmpty == true else {
+      if visualOwnsDisplay { visualTransition = .text }
+      report("Restauración pendiente hasta que SYNC permita una prueba estacionada.")
+      return
+    }
     report("Restauración: se cierra la sesión SDL y se repite el registro con el mismo perfil.")
     if recoverByRegistration?() != true {
       report("No se pudo iniciar el nuevo registro. Mantén EcoSync estacionado y reconecta.")
@@ -593,9 +976,13 @@ final class GraphicsProbe: ObservableObject {
   }
 
   private func resumeText() {
+    parkedDeadline?.cancel()
+    parkedDeadline = nil
+    restoreRequested = false
     trial = ParkedGraphicTrial()
     current = nil
     layout = nil
+    probeFormat = nil
     holdsDisplay = false
     hasObservation = false
     driving?.resumeAfterGraphics()
@@ -626,7 +1013,11 @@ final class GraphicsProbe: ObservableObject {
     let formats = capabilities.graphicFormats.isEmpty ? "sin formatos" : capabilities.graphicFormats.joined(separator: ", ")
     let types = capabilities.imageTypes.joined(separator: " / ")
     capabilitySummary = "graphic: \(dimensions) · \(formats) · \(types)"
-    log?(capabilitySummary)
+    let fields = DrivingFrame.usableFields(capabilities.textFields).map {
+      "mainField\($0.number)=\($0.width) \($0.encoding.rawValue)"
+    }
+    let activeFields = fields.isEmpty ? "sin anuncio" : fields.joined(separator: ", ")
+    log?("\(activeLayoutDescription) · \(capabilitySummary) · campos activos: \(activeFields).")
   }
 
   private func elapsed(_ start: TimeInterval) -> Int {
@@ -646,14 +1037,13 @@ final class GraphicsProbe: ObservableObject {
 
 extension GraphicsProbe {
   private var visualOptions: [ProbeTemplate] {
-    guard let original, let mode = visualConnectionMode, let manager else { return [] }
+    guard let mode = visualConnectionMode, mode == .emulator, let manager else { return [] }
     let confirmed = verifiedTemplates[mode]?[manager.configuration.lifecycleConfig.isMedia] ?? []
-    return DrivingVisualMode.candidates(templates: templates.filter(confirmed.contains),
-                                        pngSupported: original.supportsPNG, size: original.graphicSize)
+    return [.largeGraphic, .graphicWithText, .textWithGraphic].filter { templates.contains($0) && confirmed.contains($0) }
   }
 
   func startVisual() {
-    guard visualCanStart, !holdsDisplay, !visualOwnsDisplay, !isBusy,
+    guard allowsExperimentalVisualMode, visualCanStart, !holdsDisplay, !visualOwnsDisplay, !isBusy,
           permitted(rpc: .setDisplayLayout) != nil, permitted(rpc: .putFile) != nil else { return }
     visualOwnsDisplay = true
     visualCandidates = visualOptions
@@ -691,9 +1081,12 @@ extension GraphicsProbe {
   }
 
   func advanceVisualTransition() {
+    advanceParkedRestore()
     guard let transition = visualTransition, !isBusy, visualRPC == nil, let manager, let driving else { return }
     let returning = transition == .text || visualCandidates.isEmpty
-    let layoutAllowed = blockers?().isEmpty == true && manager.permissionManager.isRPCNameAllowed(.setDisplayLayout)
+    let parkedDisplayAllowed = (returning ? restorationBlockers?() : blockers?())?.isEmpty == true
+    if !parkedDisplayAllowed && (!returning || visualRestoreRequired) { return }
+    let layoutAllowed = parkedDisplayAllowed && manager.permissionManager.isRPCNameAllowed(.setDisplayLayout)
     if returning, !visualRestoreRequired || restoreLayout == nil || !layoutAllowed {
       guard driving.suspendForGraphics() else { return }
       visualTransition = nil
@@ -746,7 +1139,7 @@ extension GraphicsProbe {
     }
 
     if response?.receivedResponse != true || response?.response.accepted == true { visualRestoreRequired = true }
-    if response?.response.accepted == true, let caps = response?.capabilities ?? original,
+    if response?.response.accepted == true, let caps = response?.capabilities,
        caps.supportsPNG {
       let fields = caps.textFields
       let composite = target == .largeGraphic

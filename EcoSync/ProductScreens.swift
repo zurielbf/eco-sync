@@ -64,113 +64,236 @@ struct PermissionSettingsLink: View {
 }
 
 struct HomeScreen: View {
-  @ObservedObject var connection: ConnectionService
-  @ObservedObject var destinations: SavedDestinations
+  let connection: ConnectionService
+  let provider: MapKitNavigationProvider
+  let destinations: SavedDestinations
+  let music: AppleMusicNowPlaying
   let search: () -> Void
   let openMusic: () -> Void
-  let openPlace: (SavedPlace) -> Void
+  let openShortcut: (DestinationShortcut) -> Void
+  let openFavorites: () -> Void
 
   var body: some View {
     ScrollView {
-      VStack(alignment: .leading, spacing: 24) {
-        vehicle
-        HomeNavigationSummary(provider: connection.driving.liveNavigation, search: search)
-        VStack(alignment: .leading, spacing: 8) {
-          Label("Favoritos", systemImage: "star").font(.headline)
-          if destinations.favorites.isEmpty {
-            Text("Guarda un destino desde Navegar.").font(.subheadline).foregroundStyle(.secondary)
-          }
-          ForEach(destinations.favorites.prefix(4)) { place in
-            Button { openPlace(place) } label: {
-              Label(place.title, systemImage: "mappin.circle")
-                .frame(maxWidth: .infinity, minHeight: EcoDesign.target, alignment: .leading)
-            }
-          }
-        }
-        CompactMusicPlayer(music: connection.driving.appleMusic, openMusic: openMusic)
+      VStack(alignment: .leading, spacing: 18) {
+        VehicleHero(connection: connection)
+        HomeNavigationSummary(provider: provider, destinations: destinations,
+                              search: search, open: openShortcut, openFavorites: openFavorites)
+        HomeMusicEmpty(music: music, openMusic: openMusic)
       }
       .frame(maxWidth: 620)
       .padding(.horizontal, EcoDesign.margin)
-      .padding(.vertical, EcoDesign.spacing)
+      .padding(.vertical, 12)
       .frame(maxWidth: .infinity)
     }
     .background(EcoDesign.background)
     .navigationTitle("EcoSync")
+    .navigationBarTitleDisplayMode(.inline)
+  }
+}
+
+private struct VehicleHero: View {
+  @ObservedObject var connection: ConnectionService
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      VStack(alignment: .leading, spacing: 3) {
+        Text("Ford EcoSport").font(.title.bold()).foregroundStyle(.white)
+        Text("Impulse 2018  ·  SYNC 3")
+          .font(.subheadline.weight(.medium)).foregroundStyle(.white.opacity(0.74))
+      }
+      EcoSportProfile()
+        .frame(maxWidth: 250)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.vertical, -4)
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 12) {
+          status
+          Spacer(minLength: 0)
+          connect
+        }
+        VStack(alignment: .leading, spacing: 6) { status; connect }
+      }
+      if connection.fordConnectionNeedsRetry, let error = connection.lastError {
+        Text(error)
+          .font(.footnote).foregroundStyle(.white.opacity(0.80))
+      }
+    }
+    .padding(17)
+    .background(EcoDesign.navy, in: .rect(cornerRadius: EcoDesign.radius))
   }
 
-  private var vehicle: some View {
-    VStack(alignment: .leading, spacing: 16) {
-      Image(systemName: "car.side.fill")
-        .font(.system(size: 34, weight: .semibold))
-        .foregroundStyle(.white)
-        .accessibilityHidden(true)
-      VStack(alignment: .leading, spacing: 4) {
-        Text("Ford EcoSport").font(.title.bold()).foregroundStyle(.white)
-        Text("Impulse 2018 · SYNC 3").font(.subheadline).foregroundStyle(.white.opacity(0.75))
-      }
-      Label(connection.mode == .emulator && connection.isActive ? "Emulador activo" : connection.state.rawValue,
-            systemImage: connection.mode == .vehicle && connection.state == .registered ? "checkmark.circle.fill" : "circle.dashed")
-        .font(.subheadline.weight(.semibold))
-        .foregroundStyle(Color(red: 0.55, green: 0.76, blue: 1))
-      if connection.state == .blocked {
-        let message = connection.mediaStage == .musicAuthorizationRequired
-          ? "Autoriza Apple Music para conectar con el perfil MEDIA."
-          : "Revisa la conexión en Ajustes."
-        Text(message).font(.footnote).foregroundStyle(.white.opacity(0.85))
-      }
-      VehicleConnectButton(connection: connection)
-        .buttonStyle(.borderedProminent)
-        .tint(.white)
-        .foregroundStyle(.black)
+  private var connect: some View {
+    VehicleConnectButton(connection: connection)
+      .buttonStyle(.borderedProminent)
+      .tint(.white)
+      .foregroundStyle(EcoDesign.navy)
+  }
+
+  private var status: some View {
+    Label(statusLabel, systemImage: statusIcon)
+      .font(.subheadline.weight(.semibold))
+      .foregroundStyle(statusTone)
+      .fixedSize(horizontal: true, vertical: false)
+      .accessibilityIdentifier("estado-vehiculo")
+  }
+
+  private var statusLabel: String {
+    if connection.mode == .emulator { return "Vehículo desconectado" }
+    if connection.isClosing { return "Desconectando" }
+    switch connection.state {
+    case .idle, .waitingForEmulator: return "Vehículo desconectado"
+    case .waitingForAccessory: return "Buscando vehículo"
+    case .transportConnected, .registering: return "Conectando"
+    case .registered: return "Conectado"
+    case .disconnected: return connection.isActive ? "Conexión interrumpida" : "Vehículo desconectado"
+    case .blocked: return "Conexión interrumpida"
     }
-    .padding(20)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(Color(red: 0.09, green: 0.11, blue: 0.15), in: .rect(cornerRadius: EcoDesign.radius))
+  }
+
+  private var statusTone: Color {
+    switch statusLabel {
+    case "Conectado": Color(red: 0.54, green: 0.92, blue: 0.74)
+    case "Conexión interrumpida": .orange
+    default: Color(red: 0.62, green: 0.79, blue: 1)
+    }
+  }
+
+  private var statusIcon: String {
+    switch statusLabel {
+    case "Conectado": "checkmark.circle.fill"
+    case "Conexión interrumpida": "exclamationmark.circle"
+    case "Conectando", "Buscando vehículo": "dot.radiowaves.left.and.right"
+    default: "circle.dashed"
+    }
   }
 }
 
 private struct HomeNavigationSummary: View {
   @ObservedObject var provider: MapKitNavigationProvider
+  @ObservedObject var destinations: SavedDestinations
   let search: () -> Void
+  let open: (DestinationShortcut) -> Void
+  let openFavorites: () -> Void
+  @State private var stopRequested = false
 
   var body: some View {
-    EcoPanel {
-      Label("Ruta", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
-        .font(.headline)
-      Text(provider.destinationName ?? provider.state.statusText)
-        .font(.title3.weight(.semibold))
-      if let instruction = provider.state.instruction {
-        Text([provider.state.distance, instruction].compactMap { $0 }.joined(separator: " · "))
-          .foregroundStyle(.secondary)
+    if provider.isNavigating {
+      EcoPanel {
+        Button(action: search) {
+          ManeuverHeadline(state: provider.state)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(EcoPressStyle())
+        .accessibilityHint("Abre el mapa de la ruta")
+        RouteReadout(eta: provider.arrivalEstimate, seconds: nil,
+                     meters: provider.state.remainingMeters.map(Double.init))
+        Button("Detener navegación", systemImage: "stop.circle", role: .destructive) {
+          stopRequested = true
+        }
+        .frame(minHeight: EcoDesign.target)
       }
-      if let problem = provider.problem { Text(problem).font(.footnote).foregroundStyle(.secondary) }
-      Button(action: search) {
-        Label(provider.isNavigating ? "Ver navegación" : "Buscar destino", systemImage: "magnifyingglass")
-          .frame(minHeight: 36)
+      .confirmationDialog("¿Detener navegación?", isPresented: $stopRequested, titleVisibility: .visible) {
+        Button("Detener navegación", role: .destructive, action: provider.stopNavigation)
       }
-      .buttonStyle(.bordered)
+    } else {
+      VStack(alignment: .leading, spacing: 11) {
+        Button(action: search) {
+          HStack(spacing: 12) {
+            Image(systemName: "magnifyingglass").foregroundStyle(EcoDesign.accent)
+            VStack(alignment: .leading, spacing: 2) {
+              Text("¿A dónde vamos?").font(.title3.bold())
+              if let name = provider.destinationName {
+                Text(name).font(.subheadline).foregroundStyle(.secondary)
+              }
+            }
+            Spacer()
+            Image(systemName: "arrow.up.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+          }
+          .padding(14)
+          .frame(minHeight: 57)
+          .background(EcoDesign.surface, in: .rect(cornerRadius: 17))
+          .contentShape(.rect)
+        }
+        .foregroundStyle(.primary)
+        .buttonStyle(EcoPressStyle())
+        DestinationQuickActions(destinations: destinations, open: open, openFavorites: openFavorites)
+      }
     }
+  }
+}
+
+struct DestinationQuickActions: View {
+  @ObservedObject var destinations: SavedDestinations
+  let open: (DestinationShortcut) -> Void
+  var openFavorites: (() -> Void)?
+  var edit: ((DestinationShortcut) -> Void)?
+  @Environment(\.dynamicTypeSize) private var typeSize
+
+  var body: some View {
+    let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+    layout {
+      ForEach(DestinationShortcut.allCases) { shortcut in
+        action(shortcut.title, icon: shortcut.icon,
+               hint: destinations[shortcut] == nil ? "Configurar destino" : "Abrir destino") { open(shortcut) }
+          .contextMenu {
+            if let edit, destinations[shortcut] != nil {
+              Button("Cambiar \(shortcut.title)", systemImage: "pencil") { edit(shortcut) }
+              Button("Quitar \(shortcut.title)", systemImage: "trash", role: .destructive) {
+                destinations.set(nil, for: shortcut)
+              }
+            }
+          }
+      }
+      if let openFavorites { action("Favoritos", icon: "star.fill", hint: "", run: openFavorites) }
+    }
+  }
+
+  private func action(_ title: String, icon: String, hint: String, run: @escaping () -> Void) -> some View {
+    Button(action: run) {
+      VStack(spacing: 5) {
+        Image(systemName: icon).font(.body.weight(.semibold)).foregroundStyle(EcoDesign.accent)
+        Text(title).font(.subheadline.weight(.medium))
+        if hint == "Configurar destino" {
+          Text("Configurar").font(.caption2).foregroundStyle(.secondary)
+        }
+      }
+      .frame(maxWidth: .infinity, minHeight: 54)
+      .padding(.vertical, 6)
+      .background(EcoDesign.surface, in: .rect(cornerRadius: 14))
+      .contentShape(.rect)
+    }
+    .buttonStyle(EcoPressStyle())
+    .accessibilityElement(children: .combine)
+    .accessibilityHint(hint)
   }
 }
 
 struct VehicleConnectButton: View {
   @ObservedObject var connection: ConnectionService
   @AppStorage("fordAppID") private var appID = ConnectionConfiguration.developmentAppID
-  @AppStorage("fordProfile") private var profile = SDLRegistrationProfile.standard
 
   var body: some View {
     Button {
       if connection.isActive {
         connection.disconnect()
       } else {
-        connection.connect(mode: .vehicle, host: "", port: "", appID: appID, profile: profile)
+        connection.connectToFord(appID: appID)
       }
     } label: {
-      Label(connection.isActive ? "Desconectar" : connection.isClosing ? "Cerrando sesión…" : "Conectar a Ford",
+      Label(title,
             systemImage: connection.isActive ? "link.badge.minus" : "link")
         .frame(minHeight: 36)
     }
-    .disabled(connection.isClosing)
+    .disabled(connection.isClosing || (connection.isActive && connection.mode == .emulator))
+    .sensoryFeedback(.selection, trigger: connection.isActive)
+  }
+
+  private var title: String {
+    if connection.isClosing { return "Cerrando…" }
+    if connection.isActive { return "Desconectar" }
+    if connection.fordConnectionNeedsRetry { return "Reintentar" }
+    return "Conectar a Ford"
   }
 }
 
@@ -234,7 +357,6 @@ struct SettingsScreen: View {
 private struct FordSettings: View {
   @ObservedObject var connection: ConnectionService
   @ObservedObject var music: AppleMusicNowPlaying
-  @AppStorage("fordProfile") private var profile = SDLRegistrationProfile.standard
   @AppStorage("fordAppID") private var appID = ConnectionConfiguration.developmentAppID
 
   init(connection: ConnectionService) {
@@ -247,20 +369,16 @@ private struct FordSettings: View {
       Section("Conexión iAP") {
         LabeledContent("Estado", value: connection.state.rawValue)
         VehicleConnectButton(connection: connection)
-        if let error = connection.lastError { Text(error).font(.footnote) }
+        if connection.fordConnectionNeedsRetry, let error = connection.lastError { Text(error).font(.footnote) }
       }
       Section("Registro SDL") {
-        Picker("Perfil", selection: $profile) {
-          ForEach(SDLRegistrationProfile.allCases) { Text($0.rawValue).tag($0) }
-        }
+        LabeledContent("Conexión habitual", value: SDLRegistrationProfile.media.title)
         TextField("ID de aplicación SDL", text: $appID)
           .textInputAutocapitalization(.never).autocorrectionDisabled()
-        Text("Usa el perfil MEDIA para diagnosticar la fuente de audio. Requiere autorizar Apple Music en la pestaña Música.")
+        Text("Autoriza Apple Music en la pestaña Música para mostrar información de reproducción.")
           .font(.footnote).foregroundStyle(.secondary)
-        if profile == .media {
-          LabeledContent("Permiso de Apple Music", value: music.access.rawValue)
-          LabeledContent("Etapa MEDIA", value: connection.mediaStage.rawValue)
-        }
+        LabeledContent("Permiso de Apple Music", value: music.access.rawValue)
+        LabeledContent("Etapa multimedia", value: connection.mediaStage.rawValue)
       }
       .disabled(connection.isActive || connection.isClosing)
     }
@@ -325,12 +443,27 @@ private struct DisplayPreferences: View {
 }
 
 private struct DeveloperTools: View {
+  @Environment(\.scenePhase) private var scenePhase
   @ObservedObject var connection: ConnectionService
+  @AppStorage("fordAppID") private var appID = ConnectionConfiguration.developmentAppID
   @State private var host = "127.0.0.1"
   @State private var port = "12345"
 
   var body: some View {
     Form {
+      Section("Registro manual en Ford") {
+        Picker("Perfil de prueba", selection: $connection.troubleshootingProfile) {
+          ForEach(SDLRegistrationProfile.allCases) { Text($0.title).tag($0) }
+        }
+        .disabled(connection.isActive || connection.isClosing)
+        Button(connection.fordConnectionNeedsRetry ? "Reintentar prueba" : "Conectar con perfil de prueba") {
+          connection.connectForTroubleshooting(appID: appID)
+        }
+        .disabled(connection.isActive || connection.isClosing)
+        Text("El perfil de prueba se guarda. Inicio y Conexión Ford SYNC usan Multimedia.")
+          .font(.footnote).foregroundStyle(.secondary)
+        if connection.fordConnectionNeedsRetry, let error = connection.lastError { Text(error).font(.footnote) }
+      }
       Section("Emulador SDL por TCP") {
         TextField("Host o dirección IP", text: $host)
           .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -341,17 +474,21 @@ private struct DeveloperTools: View {
           Button("Detener emulador", role: .destructive, action: connection.disconnect)
         } else {
           Button("Conectar al emulador") {
-            connection.connect(mode: .emulator, host: host, port: port, appID: "")
+            connection.connectToEmulator(host: host, port: port)
           }
           .disabled(connection.isActive || connection.isClosing)
         }
         LabeledContent("Estado", value: connection.state.rawValue)
-        if let error = connection.lastError { Text(error).font(.footnote) }
+        if connection.mode == .emulator, let error = connection.lastError { Text(error).font(.footnote) }
       }
       GraphicsProbePanel(probe: connection.graphicsProbe)
     }
     .navigationTitle("Herramientas de desarrollo")
     .navigationBarTitleDisplayMode(.inline)
+    .onDisappear { connection.graphicsProbe.requestParkedRestore("salida de herramientas") }
+    .onChange(of: scenePhase) { _, phase in
+      if phase == .background { connection.graphicsProbe.requestParkedRestore("app en segundo plano") }
+    }
   }
 }
 

@@ -96,6 +96,17 @@ private final class DestinationSearch: NSObject, ObservableObject, MKLocalSearch
   }
 }
 
+enum DestinationShortcut: String, CaseIterable, Identifiable, Codable {
+  case home, work
+  var id: Self { self }
+  var title: String { self == .home ? "Casa" : "Trabajo" }
+  var icon: String { self == .home ? "house.fill" : "briefcase.fill" }
+}
+
+enum NavigationIntent: Equatable {
+  case search, favorites, shortcut(DestinationShortcut)
+}
+
 struct SavedPlace: Codable, Identifiable, Equatable {
   let title: String
   let subtitle: String
@@ -108,6 +119,7 @@ struct SavedPlace: Codable, Identifiable, Equatable {
 final class SavedDestinations: ObservableObject {
   @Published private(set) var favorites: [SavedPlace] = []
   @Published private(set) var recents: [SavedPlace] = []
+  @Published private(set) var shortcuts: [DestinationShortcut: SavedPlace] = [:]
   private let defaults: UserDefaults
 
   init(defaults: UserDefaults = .standard) {
@@ -115,9 +127,19 @@ final class SavedDestinations: ObservableObject {
     if let data = defaults.data(forKey: "favorites") {
       favorites = (try? JSONDecoder().decode([SavedPlace].self, from: data)) ?? []
     }
+    if let data = defaults.data(forKey: "destinationShortcuts") {
+      shortcuts = (try? JSONDecoder().decode([DestinationShortcut: SavedPlace].self, from: data)) ?? [:]
+    }
     if let data = defaults.data(forKey: "recents") {
       recents = (try? JSONDecoder().decode([SavedPlace].self, from: data)) ?? []
     }
+  }
+
+  subscript(_ shortcut: DestinationShortcut) -> SavedPlace? { shortcuts[shortcut] }
+
+  func set(_ place: SavedPlace?, for shortcut: DestinationShortcut) {
+    shortcuts[shortcut] = place
+    defaults.set(try? JSONEncoder().encode(shortcuts), forKey: "destinationShortcuts")
   }
 
   func record(_ place: SavedPlace) {
@@ -149,59 +171,213 @@ final class SavedDestinations: ObservableObject {
 struct NavigationSetupView: View {
   @ObservedObject var provider: MapKitNavigationProvider
   @ObservedObject var destinations: SavedDestinations
-  @Binding var searchRequested: Bool
-  @Binding var placeRequest: SavedPlace?
+  @Binding var intent: NavigationIntent?
   @StateObject private var search = DestinationSearch()
   @State private var query = ""
   @State private var selected: SavedPlace?
+  @State private var setup: DestinationShortcut?
   @State private var riskAccepted = false
+  @State private var showSheet = false
+  @State private var focusOnOpen = false
+  @State private var browsingSavedPlaces = false
+  @State private var detent: PresentationDetent = .medium
+  @State private var recenter = UUID()
+  @State private var stopRequested = false
   @FocusState private var searchFocused: Bool
 
   var body: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: EcoDesign.spacing) {
-        if provider.isNavigating { routeSummary }
-        if !provider.isNavigating { searchField }
-        RouteMap(route: provider.selectedRoute, authorized: canShowLocation, navigating: provider.isNavigating)
-          .equatable()
-        if !provider.isNavigating, provider.state.status != .idle { routeSummary }
-        if !provider.isNavigating {
-          if !canShowLocation { locationAction }
-          if search.results.isEmpty {
-            places("Favoritos", icon: "star", entries: destinations.favorites)
-            places("Recientes", icon: "clock", entries: destinations.recents)
-          }
+    RouteMap(route: provider.selectedRoute, alternatives: provider.alternatives, authorized: canShowLocation,
+             navigating: provider.isNavigating, recenter: recenter)
+      .equatable()
+      .safeAreaInset(edge: .top, spacing: 0) { mapBar }
+      .safeAreaInset(edge: .bottom, spacing: 0) { dock }
+      .navigationTitle("Navegar")
+      .toolbar(.hidden, for: .navigationBar)
+    .toolbarBackground(EcoDesign.background, for: .tabBar)
+    .toolbarBackground(.visible, for: .tabBar)
+      .sheet(isPresented: $showSheet, onDismiss: {
+        searchFocused = false
+      }) {
+        sheetContent
+          .presentationDetents([.medium, .large], selection: $detent)
+          .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+          .presentationContentInteraction(.scrolls)
+          .presentationDragIndicator(.visible)
+          .presentationBackground(EcoDesign.surface)
+      }
+      .confirmationDialog("¿Detener navegación?", isPresented: $stopRequested, titleVisibility: .visible) {
+        Button("Detener navegación", role: .destructive, action: provider.stopNavigation)
+      }
+      .onChange(of: intent, initial: true) { _, next in
+        guard let next else { return }
+        intent = nil
+        guard !provider.isNavigating else { return }
+        switch next {
+        case .search: beginSearch()
+        case .favorites:
+          query = ""
+          setup = nil
+          search.cancel()
+          browsingSavedPlaces = true
+          presentSheet()
+        case .shortcut(let shortcut): open(shortcut)
         }
       }
-      .frame(maxWidth: 700)
-      .padding(.horizontal, EcoDesign.margin)
-      .padding(.bottom, 24)
-      .frame(maxWidth: .infinity)
-    }
-    .scrollDismissesKeyboard(.interactively)
-    .background(EcoDesign.background)
-    .navigationTitle("Navegar")
-    .onChange(of: searchRequested, initial: true) { _, pending in
-      guard pending else { return }
-      searchRequested = false
-      searchFocused = !provider.isNavigating
-    }
-    .onChange(of: placeRequest, initial: true) { _, place in
-      guard let place else { return }
-      placeRequest = nil
-      if !provider.isNavigating { open(place) }
-    }
-    .toolbar {
-      if !destinations.recents.isEmpty && !provider.isNavigating {
-        Menu("Más opciones", systemImage: "ellipsis.circle") {
-          Button("Borrar destinos recientes", role: .destructive, action: destinations.clearRecents)
-        }
+      .onChange(of: provider.state.status, initial: true) { _, status in
+        if status == .preview { presentSheet() }
       }
-    }
   }
 
   private var canShowLocation: Bool {
     provider.gps.authorization == .authorizedWhenInUse || provider.gps.authorization == .authorizedAlways
+  }
+
+  private var mapBar: some View {
+    HStack(spacing: 10) {
+      if provider.isNavigating {
+        Label(provider.destinationName ?? "Navegación activa", systemImage: "location.fill")
+          .font(.subheadline.weight(.semibold))
+          .padding(.horizontal, 13)
+          .frame(minHeight: EcoDesign.target)
+          .ecoGlass(Capsule())
+      } else {
+        Button(action: beginSearch) {
+          Label("Buscar en Apple Maps", systemImage: "magnifyingglass")
+            .font(.body.weight(.medium))
+            .padding(.horizontal, 15)
+            .frame(maxWidth: .infinity, minHeight: EcoDesign.target, alignment: .leading)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(EcoPressStyle())
+        .ecoGlass(Capsule(), interactive: true)
+        .accessibilityIdentifier("buscar-en-mapa")
+      }
+      Spacer(minLength: 0)
+      if canShowLocation || provider.gps.authorization == .notDetermined {
+        Button {
+          if canShowLocation { recenter = UUID() }
+          else { provider.requestLocationAccess() }
+        } label: {
+          Image(systemName: "location.fill")
+            .font(.body.weight(.semibold))
+            .frame(width: EcoDesign.target, height: EcoDesign.target).contentShape(.circle)
+        }
+        .buttonStyle(EcoPressStyle())
+        .ecoGlass(Circle(), interactive: true)
+        .accessibilityLabel(canShowLocation ? "Centrar en mi ubicación" : "Mostrar mi ubicación")
+      }
+    }
+    .padding(.horizontal, 12)
+    .padding(.vertical, 7)
+    .background(.bar)
+  }
+
+  private var dock: some View {
+    Group {
+      if provider.isNavigating {
+        VStack(alignment: .leading, spacing: 10) {
+          ManeuverHeadline(state: provider.state)
+          ViewThatFits(in: .horizontal) {
+            HStack {
+              readout
+              Spacer(minLength: 6)
+              stopButton
+            }
+            VStack(alignment: .leading, spacing: 8) { readout; stopButton }
+          }
+          if let problem = provider.problem { Text(problem).font(.footnote).foregroundStyle(.secondary) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+      } else {
+        Button {
+          browsingSavedPlaces = false
+          presentSheet()
+        } label: {
+          HStack {
+            Image(systemName: provider.selectedRoute == nil ? "point.topleft.down.to.point.bottomright.curvepath" : "location.fill")
+              .foregroundStyle(EcoDesign.accent)
+            VStack(alignment: .leading, spacing: 3) {
+              Text(provider.destinationName ?? "Tus destinos").font(.headline)
+              if let route = provider.selectedRoute {
+                Text("\(RouteReadout.minutes(route.travelTime)) · \(RouteReadout.distance(route.distance))").font(.subheadline)
+              } else {
+                Text(provider.state.status == .idle ? "Casa, trabajo y lugares guardados" : provider.state.statusText)
+                  .font(.subheadline).foregroundStyle(.secondary)
+              }
+            }
+            Spacer()
+            Image(systemName: "chevron.up").font(.footnote.weight(.semibold))
+          }
+          .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+          .contentShape(.rect)
+        }
+        .buttonStyle(EcoPressStyle())
+        .accessibilityIdentifier("abrir-panel-destinos")
+      }
+    }
+    .padding(.horizontal, 15)
+    .padding(.vertical, 10)
+    .background(EcoDesign.surface, in: .rect(cornerRadius: 20))
+    .padding(.horizontal, 10)
+    .padding(.bottom, 4)
+  }
+
+  private var stopButton: some View {
+    Button("Detener", systemImage: "stop.circle", role: .destructive) { stopRequested = true }
+      .buttonStyle(.bordered)
+      .controlSize(.large)
+      .accessibilityLabel("Detener navegación")
+  }
+
+  private var readout: some View {
+    RouteReadout(eta: provider.arrivalEstimate, seconds: provider.arrivalEstimate?.timeIntervalSinceNow,
+                 meters: provider.state.remainingMeters.map(Double.init))
+  }
+
+  private var sheetContent: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 16) {
+        HStack {
+          Text(setup.map { "Configurar \($0.title)" }
+               ?? (browsingSavedPlaces ? "Destinos" : provider.isNavigating ? "En ruta" : provider.destinationName ?? "Destinos"))
+            .font(.title2.bold())
+            .accessibilityAddTraits(.isHeader)
+          Spacer()
+          Button("Cerrar panel", systemImage: "xmark.circle.fill") { showSheet = false }
+            .labelStyle(.iconOnly)
+            .font(.title2)
+            .frame(width: 44, height: 44)
+        }
+        if provider.isNavigating {
+          ManeuverHeadline(state: provider.state)
+          readout
+          Button("Detener navegación", role: .destructive) {
+            showSheet = false
+            provider.stopNavigation()
+          }
+        } else {
+          if focusOnOpen || setup != nil || browsingSavedPlaces || provider.state.status == .idle || !query.isEmpty {
+            searchField
+          }
+          if search.results.isEmpty && query.isEmpty && setup == nil {
+            if browsingSavedPlaces || provider.state.status == .idle || provider.state.status == .arrived {
+              DestinationQuickActions(destinations: destinations, open: open, edit: edit)
+              locationAction
+              places("Favoritos", icon: "star", entries: destinations.favorites)
+              places("Recientes", icon: "clock", entries: destinations.recents)
+            } else {
+              preview
+            }
+          }
+        }
+        if let error = search.error { Text(error).font(.footnote).foregroundStyle(.secondary) }
+      }
+      .padding(.horizontal, EcoDesign.margin)
+      .padding(.top, 14)
+      .padding(.bottom, 20)
+    }
+    .scrollDismissesKeyboard(.interactively)
+    .onAppear { searchFocused = focusOnOpen }
   }
 
   private var searchField: some View {
@@ -229,11 +405,13 @@ struct NavigationSetupView: View {
             let identifier: String?
             if #available(iOS 18, *) { identifier = destination.item.identifier?.rawValue }
             else { identifier = nil }
-            plan(destination, place: .init(title: result.title, subtitle: result.subtitle, mapIdentifier: identifier))
+            let place = SavedPlace(title: result.title, subtitle: result.subtitle, mapIdentifier: identifier)
+            if let setup { destinations.set(place, for: setup) }
             query = ""
+            plan(destination, place: place)
           }
         } label: {
-          VStack(alignment: .leading, spacing: 2) {
+          VStack(alignment: .leading, spacing: 3) {
             Text(result.title).foregroundStyle(.primary)
             if !result.subtitle.isEmpty { Text(result.subtitle).font(.caption).foregroundStyle(.secondary) }
           }
@@ -242,40 +420,14 @@ struct NavigationSetupView: View {
         }
         .background(EcoDesign.surface, in: .rect(cornerRadius: 12))
       }
-      if let error = search.error { Text(error).font(.footnote).foregroundStyle(.secondary) }
     }
   }
 
-  private var routeSummary: some View {
-    EcoPanel {
-      if provider.isNavigating {
-        HStack(alignment: .center, spacing: 16) {
-          Image(systemName: maneuverIcon).font(.system(size: 42, weight: .semibold))
-            .foregroundStyle(EcoDesign.accent).accessibilityHidden(true)
-          VStack(alignment: .leading, spacing: 4) {
-            if let distance = provider.state.distance {
-              Text(distance).font(.largeTitle.bold().monospacedDigit())
-            }
-            Text(provider.state.instruction ?? provider.state.statusText).font(.headline)
-          }
-        }
-      }
-      if let name = provider.destinationName {
-        HStack {
-          Text(name).font(.title3.weight(.semibold))
-          Spacer()
-          if let selected, !provider.isNavigating {
-            let favorite = destinations.isFavorite(selected)
-            Button { destinations.toggleFavorite(selected) } label: {
-              Image(systemName: favorite ? "star.fill" : "star")
-                .frame(width: EcoDesign.target, height: EcoDesign.target)
-            }
-            .accessibilityLabel(favorite ? "Quitar de favoritos" : "Guardar en favoritos")
-          }
-        }
-      }
+  private var preview: some View {
+    VStack(alignment: .leading, spacing: 12) {
       if let route = provider.selectedRoute {
-        if provider.alternatives.count > 1 && !provider.isNavigating {
+        RouteReadout(eta: Date().addingTimeInterval(route.travelTime), seconds: route.travelTime, meters: route.distance)
+        if provider.alternatives.count > 1 {
           Picker("Ruta", selection: Binding(
             get: { route.id },
             set: { id in
@@ -283,69 +435,71 @@ struct NavigationSetupView: View {
             }
           )) {
             ForEach(provider.alternatives) { option in
-              Text("\(distance(option.distance)) · \(minutes(option.travelTime))").tag(option.id)
+              Text("\(RouteReadout.distance(option.distance)) · \(RouteReadout.minutes(option.travelTime))").tag(option.id)
             }
           }
-          .pickerStyle(.menu)
-        }
-        if let eta = provider.arrivalEstimate ?? (provider.isNavigating ? nil : Date().addingTimeInterval(route.travelTime)) {
-          LabeledContent("Llegada estimada") { Text(eta, style: .time) }
-          LabeledContent("Tiempo restante", value: minutes(eta.timeIntervalSinceNow))
-        }
-        if let remaining = provider.state.remainingMeters.map(Double.init) ?? (provider.isNavigating ? nil : route.distance) {
-          LabeledContent("Distancia restante", value: distance(remaining))
         }
       }
-      if let problem = provider.problem { Text(problem).font(.footnote).foregroundStyle(.secondary) }
-      if provider.isNavigating {
-        Button("Detener navegación", role: .destructive) { provider.stopNavigation() }
-          .buttonStyle(.bordered)
-      } else {
-        if provider.state.status == .preview {
-          Toggle("Acepto el aviso de navegación", isOn: $riskAccepted)
-          Text("La guía en tiempo real puede ser inexacta. Inicia con el vehículo estacionado.")
-            .font(.footnote).foregroundStyle(.secondary)
-          Button("Iniciar navegación", action: provider.start)
-            .buttonStyle(.borderedProminent).disabled(!riskAccepted)
+      if let problem = provider.problem {
+        Text(problem).font(.subheadline).foregroundStyle(.secondary)
+      } else if provider.state.status == .calculating || provider.state.status == .locating {
+        ProgressView(provider.state.statusText)
+      }
+      if provider.state.status == .preview {
+        Toggle("Acepto el aviso de navegación", isOn: $riskAccepted)
+        Text("La guía en tiempo real puede ser inexacta. Inicia con el vehículo estacionado.")
+          .font(.footnote).foregroundStyle(.secondary)
+        Button {
+          provider.start()
+          showSheet = false
+        } label: {
+          Text("Iniciar navegación").frame(maxWidth: .infinity, minHeight: 34)
         }
+        .buttonStyle(.borderedProminent).disabled(!riskAccepted)
+        .sensoryFeedback(.selection, trigger: provider.isNavigating)
+      }
+      HStack {
         Button("Cerrar ruta") {
           provider.reset()
           selected = nil
           riskAccepted = false
+          showSheet = false
         }
-        .frame(minHeight: EcoDesign.target)
+        Spacer()
+        if let selected {
+          let favorite = destinations.isFavorite(selected)
+          Button(favorite ? "Quitar favorito" : "Guardar favorito", systemImage: favorite ? "star.fill" : "star") {
+            destinations.toggleFavorite(selected)
+          }
+        }
       }
-    }
-  }
-
-  private var maneuverIcon: String {
-    switch provider.state.maneuver {
-    case .slightLeft: "arrow.up.left"
-    case .left: "arrow.turn.up.left"
-    case .slightRight: "arrow.up.right"
-    case .right: "arrow.turn.up.right"
-    case .straight: "arrow.up"
-    case .arrival: "flag.checkered"
-    case .uTurn: "arrow.uturn.down"
-    case nil: "location"
+      .frame(minHeight: EcoDesign.target)
     }
   }
 
   @ViewBuilder private var locationAction: some View {
-    if provider.gps.authorization == .notDetermined {
-      Button(action: provider.requestLocationAccess) { Label("Mostrar mi ubicación", systemImage: "location") }
-        .buttonStyle(.bordered)
-    } else {
-      Text("Permite el acceso a la ubicación para calcular rutas.").font(.subheadline)
-      PermissionSettingsLink()
+    if !canShowLocation {
+      if provider.gps.authorization == .notDetermined {
+        Button("Mostrar mi ubicación", systemImage: "location", action: provider.requestLocationAccess)
+      } else {
+        Text("Permite el acceso a la ubicación para calcular rutas.").font(.subheadline)
+        PermissionSettingsLink()
+      }
     }
   }
 
   private func places(_ title: String, icon: String, entries: [SavedPlace]) -> some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Label(title, systemImage: icon).font(.headline)
+    VStack(alignment: .leading, spacing: 6) {
+      HStack {
+        Label(title, systemImage: icon).font(.headline)
+        Spacer()
+        if title == "Recientes" && !entries.isEmpty {
+          Button("Borrar", role: .destructive, action: destinations.clearRecents)
+            .font(.footnote).frame(minHeight: 44)
+        }
+      }
       if entries.isEmpty {
-        Text(title == "Favoritos" ? "Los lugares que guardes aparecerán aquí." : "Aún no hay destinos recientes.")
+        Text(title == "Favoritos" ? "Aún no hay favoritos." : "Aún no hay destinos recientes.")
           .font(.subheadline).foregroundStyle(.secondary)
       }
       ForEach(entries) { place in
@@ -358,47 +512,81 @@ struct NavigationSetupView: View {
                  systemImage: favorite ? "star.slash" : "star") {
             destinations.toggleFavorite(place)
           }
+          ForEach(DestinationShortcut.allCases) { shortcut in
+            Button("Guardar como \(shortcut.title)", systemImage: shortcut.icon) { destinations.set(place, for: shortcut) }
+          }
         }
       }
     }
-    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private func presentSheet() {
+    if !showSheet { detent = .medium; focusOnOpen = false }
+    showSheet = true
+  }
+
+  private func beginSearch() {
+    setup = nil
+    browsingSavedPlaces = false
+    detent = .large
+    focusOnOpen = true
+    showSheet = true
+  }
+
+  private func edit(_ shortcut: DestinationShortcut) {
+    beginSearch()
+    setup = shortcut
+    query = ""
+    search.cancel()
+    searchFocused = true
+  }
+
+  private func open(_ shortcut: DestinationShortcut) {
+    if let place = destinations[shortcut] {
+      open(place)
+    } else {
+      edit(shortcut)
+    }
   }
 
   private func open(_ place: SavedPlace) {
+    setup = nil
     searchFocused = false
     if !search.reopen(place, found: { plan($0, place: place) }) {
+      beginSearch()
       query = place.query
       search.query(query)
       searchFocused = true
+    } else {
+      presentSheet()
     }
   }
 
   private func plan(_ destination: NavigationDestination, place: SavedPlace) {
     selected = place
+    setup = nil
+    browsingSavedPlaces = false
+    query = ""
     destinations.record(place)
     riskAccepted = false
+    focusOnOpen = false
     searchFocused = false
     provider.plan(to: destination)
-  }
-
-  private func distance(_ meters: Double) -> String {
-    if meters < 1_000 { return "\(Int(meters.rounded())) m" }
-    return (meters / 1_000).formatted(.number.precision(.fractionLength(1))) + " km"
-  }
-
-  private func minutes(_ seconds: TimeInterval) -> String {
-    "\(max(1, Int((seconds / 60).rounded(.up)))) min"
+    detent = .medium
   }
 }
 
 private struct RouteMap: View, Equatable {
   let route: NavigationRoute?
+  let alternatives: [NavigationRoute]
   let authorized: Bool
   let navigating: Bool
+  let recenter: UUID
   @State private var camera = initialPosition
 
   static func == (lhs: Self, rhs: Self) -> Bool {
-    lhs.route?.id == rhs.route?.id && lhs.authorized == rhs.authorized && lhs.navigating == rhs.navigating
+    lhs.route?.id == rhs.route?.id && lhs.alternatives.map(\.id) == rhs.alternatives.map(\.id)
+      && lhs.authorized == rhs.authorized && lhs.navigating == rhs.navigating && lhs.recenter == rhs.recenter
   }
 
   private static let overview = MapCameraPosition.region(.init(
@@ -410,6 +598,12 @@ private struct RouteMap: View, Equatable {
   var body: some View {
     Map(position: $camera) {
       if authorized { UserAnnotation() }
+      if !navigating {
+        ForEach(alternatives.filter { $0.id != route?.id }) { alternative in
+          MapPolyline(coordinates: alternative.path.points.map(\.coordinate))
+            .stroke(EcoDesign.accent.opacity(0.38), lineWidth: 4)
+        }
+      }
       if let route {
         MapPolyline(coordinates: route.path.points.map(\.coordinate))
           .stroke(EcoDesign.accent, lineWidth: 5)
@@ -419,24 +613,24 @@ private struct RouteMap: View, Equatable {
       }
     }
     .mapControls {
-      if authorized { MapUserLocationButton() }
       MapCompass()
       MapScaleView()
     }
-    .frame(height: navigating ? 290 : 335)
-    .clipShape(.rect(cornerRadius: EcoDesign.radius))
     .accessibilityLabel("Mapa de Apple Maps")
     .onChange(of: route?.id, initial: true) { _, _ in updateCamera() }
     .onChange(of: authorized) { _, _ in if route == nil { updateCamera() } }
     .onChange(of: navigating) { _, _ in updateCamera() }
+    .onChange(of: recenter) { _, _ in camera = authorized ? Self.initialPosition : Self.overview }
   }
 
   private func updateCamera() {
-    guard let route, !navigating else { camera = authorized ? Self.initialPosition : Self.overview; return }
+    guard let route else { camera = authorized ? Self.initialPosition : Self.overview; return }
     let bounds = route.path.points.reduce(MKMapRect.null) { rect, point in
       rect.union(MKMapRect(x: point.x, y: point.y, width: 1, height: 1))
     }
-    camera = .rect(bounds.insetBy(dx: -max(800, bounds.width * 0.14), dy: -max(800, bounds.height * 0.14)))
+    let preview = MapCameraPosition.rect(bounds.insetBy(dx: -max(800, bounds.width * 0.14),
+                                                        dy: -max(800, bounds.height * 0.14)))
+    camera = navigating && authorized ? .userLocation(fallback: preview) : preview
   }
 }
 

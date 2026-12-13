@@ -225,8 +225,22 @@ final class AppleMusicNowPlaying: NowPlayingProvider, ObservableObject {
     perform(.seek(min(max(0, time), duration)))
   }
 
+  func play<Item: PlayableMusicItem>(_ item: Item) {
+    guard access == .authorized else { return }
+    runCommand {
+      let player = SystemMusicPlayer.shared
+      player.queue = .init(for: [item])
+      try await player.play()
+    }
+  }
+
   private func perform(_ command: MusicCommand) {
-    guard access == .authorized, state.title != nil, commandTask == nil else { return }
+    guard access == .authorized, state.title != nil else { return }
+    runCommand { [client] in try await client.perform(command) }
+  }
+
+  private func runCommand(_ action: @MainActor @escaping () async throws -> Void) {
+    guard commandTask == nil else { return }
     if message != nil {
       message = nil
       changed?()
@@ -234,7 +248,7 @@ final class AppleMusicNowPlaying: NowPlayingProvider, ObservableObject {
     commandTask = Task { [weak self] in
       guard let self else { return }
       do {
-        try await self.client.perform(command)
+        try await action()
       } catch {
         self.message = "Música no pudo realizar el comando."
         self.changed?()

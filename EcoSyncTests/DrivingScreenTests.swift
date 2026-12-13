@@ -1,4 +1,5 @@
 import Combine
+import ImageIO
 import SmartDeviceLink
 import XCTest
 @testable import EcoSync
@@ -10,13 +11,158 @@ final class DrivingScreenTests: XCTestCase {
     hmi: .init(level: "FULL", context: "MAIN"), showAllowed: true
   )
 
-  func testMinimumPNGAndRegistrationRecoveryUseOnlyAdvertisedNames() throws {
-    let png = try XCTUnwrap(GraphicsProbe.testArrowPNG())
-    XCTAssertEqual(Array(png.prefix(8)), [137, 80, 78, 71, 13, 10, 26, 10])
-    XCTAssertEqual(Array(png[16..<24]), [0, 0, 0, 185, 0, 0, 0, 185])
+  func testCalibrationUsesTheExactTemplateDimensionsAndEncodesAllThreeOpaqueFormats() throws {
+    let signatures: [ProbeImageFormat: [UInt8]] = [
+      .png: [137, 80, 78, 71, 13, 10, 26, 10], .bmp: [0x42, 0x4D], .jpeg: [0xFF, 0xD8]
+    ]
+    for size in [CGSize(width: 770, height: 255), CGSize(width: 370, height: 250)] {
+      for format in ProbeImageFormat.allCases {
+        let data = try XCTUnwrap(ProbeArt.calibration(size: size, format: format))
+        XCTAssertTrue(data.starts(with: try XCTUnwrap(signatures[format])))
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
+        let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        XCTAssertEqual(image.width, Int(size.width))
+        XCTAssertEqual(image.height, Int(size.height))
+        XCTAssertTrue([.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo))
+      }
+    }
+    XCTAssertNil(ProbeArt.calibration(size: .zero, format: .png))
+    XCTAssertNil(ProbeArt.calibration(size: .init(width: 2_048, height: 2_048), format: .bmp))
+  }
+
+  func testRegistrationRecoveryUsesOnlyAdvertisedNames() {
     XCTAssertNil(GraphicsProbe.advertisedRestore(in: ["GRAPHIC_WITH_TEXT", "LARGE_GRAPHIC_ONLY"], isMedia: false))
     XCTAssertEqual(GraphicsProbe.advertisedRestore(in: ["NON_MEDIA", "GRAPHIC_WITH_TEXT"], isMedia: false), "NON_MEDIA")
     XCTAssertNil(GraphicsProbe.advertisedRestore(in: ["NON-MEDIA"], isMedia: true))
+  }
+
+  func testWarningInfoRetainsProtocolDetailsAndRedactsPayloads() {
+    let rpc = SDLShowResponse()
+    rpc.success = NSNumber(value: true)
+    rpc.resultCode = .warnings
+    rpc.info = "Unsupported image format PNG expected 770 x 255; mainField1: Route to private landmark"
+    var result = SDLResponseSnapshot(rpc)
+    XCTAssertTrue(result.accepted)
+    XCTAssertNil(result.correlation)
+    XCTAssertTrue(result.warning)
+    XCTAssertEqual(result.info, "Unsupported image format PNG expected 770 x 255 [redactado]")
+
+    rpc.success = NSNumber(value: false)
+    rpc.resultCode = .rejected
+    rpc.info = "Invalid image width 370. VIN 1FTFW1E50JFA00001"
+    result = SDLResponseSnapshot(rpc)
+    XCTAssertEqual(result.info, "Invalid image width 370 [redactado]")
+    rpc.success = NSNumber(value: true)
+    rpc.resultCode = .success
+    XCTAssertNil(SDLResponseSnapshot(rpc).info)
+
+    let sdk = SDLDiagnosticText.sdkLog("09:52:07:324 🔶 (SDL)Protocol:SDLV2ProtocolHeader:25 - Invalid packet size 42; token=private")
+    XCTAssertEqual(sdk.severity, .warning)
+    XCTAssertTrue(sdk.message.contains("Protocol · SDLV2ProtocolHeader:25"))
+    XCTAssertTrue(sdk.message.contains("Invalid packet size 42"))
+    XCTAssertFalse(sdk.message.contains("private"))
+    XCTAssertEqual(SDLDiagnosticText.sdkLog("09:52:07:324 ❌ (SDL):SDLProxy:70 - RPC connection failed").severity, .error)
+    let transport = SDLDiagnosticText.sdkLog("09:52:07:324 ❌ (SDL)Transport/IAP:SDLIAPTransport:70 - Protocol connection failed")
+    XCTAssertEqual(transport.severity, .error)
+    XCTAssertTrue(transport.message.contains("Transport/IAP · SDLIAPTransport:70"))
+    XCTAssertFalse(SDLDiagnosticText.sdkLog("unformatted private value").message.contains("private"))
+  }
+
+  func testGlyphProbeUsesAnnouncedEncodingAndFallbackRequiresVerifiedGlyph() throws {
+    let utf8 = DrivingTextField(number: 1, width: 18, encoding: .utf8)
+    let ascii = DrivingTextField(number: 1, width: 18, encoding: .ascii)
+    let arrow = ProbeGlyph(text: "→")
+    XCTAssertEqual(arrow.codepoints, "U+2192")
+    XCTAssertEqual(arrow.sample(in: utf8), "GLY [→]")
+    XCTAssertNil(arrow.sample(in: ascii))
+    XCTAssertEqual(ProbeGlyph(text: ">").sample(in: ascii), "GLY [>]")
+    XCTAssertNil(ProbeGlyph(text: "█").sample(in: .init(number: 2, width: 18, encoding: .latin1)))
+
+    let nav = NavigationState(status: .running, maneuver: .right, meters: 50, updatedAt: nil)
+    let fields = [utf8, .init(number: 2, width: 18)]
+    let normal = try XCTUnwrap(DrivingFrame.render(navigation: nav, media: .init(), fields: fields))
+    XCTAssertEqual(normal.lines.first?.text, "50 m | Derecha")
+    let verified = try XCTUnwrap(DrivingFrame.render(navigation: nav, media: .init(), fields: fields, verifiedGlyphs: ["→"]))
+    XCTAssertEqual(verified.lines.first?.text, "50 m → Derecha")
+    let unsupported = try XCTUnwrap(DrivingFrame.render(navigation: nav, media: .init(),
+                                                    fields: [ascii, fields[1]], verifiedGlyphs: ["→"]))
+    XCTAssertEqual(unsupported.lines.first?.text, "50 m | Derecha")
+  }
+
+  func testFourAdvertisedFieldsRemainInTheirRolesWhenNarrowAndGlyphsAreVerified() throws {
+    let fields = [DrivingTextField(number: 1, width: 16, encoding: .utf8),
+                  .init(number: 2, width: 12, encoding: .utf8),
+                  .init(number: 3, width: 12, encoding: .utf8),
+                  .init(number: 4, width: 10, encoding: .utf8)]
+    let nav = NavigationState(status: .running, maneuver: .slightRight, meters: 140,
+                              instruction: "Vía del usuario", street: "Calle Privada", updatedAt: nil)
+    let music = NowPlayingState(title: "Pista privada", artist: "Nombre privado")
+    let frame = try XCTUnwrap(DrivingFrame.render(navigation: nav, media: music, fields: fields,
+                                                 verifiedGlyphs: ["↗"], verifiedMusicGlyphs: ["♫"]))
+    XCTAssertEqual(frame.layout, .standard)
+    XCTAssertEqual(frame.lines.map(\.id), [1, 2, 3, 4])
+    XCTAssertEqual(frame.lines[0].text, "140 m ↗ Derecha")
+    XCTAssertTrue(frame.lines[1].text.hasPrefix("Calle Pri"))
+    XCTAssertTrue(frame.lines[2].text.hasPrefix("♫ Pista"))
+    XCTAssertTrue(frame.lines[3].text.hasPrefix("Nombre"))
+    let logs = frame.diagnosticPayload(navigation: nav, media: music)
+    XCTAssertTrue(logs.contains("140 m ↗ Derecha"))
+    for privateText in ["Calle", "Pista", "Nombre", "Vía"] { XCTAssertFalse(logs.contains(privateText)) }
+    XCTAssertTrue(logs.contains("mainField4="))
+  }
+
+  func testGlyphCalibrationPersistsByFieldProfileAndAnnouncedLayout() throws {
+    let label = "EcoSyncGlyphTest-" + UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: label))
+    defer { defaults.removePersistentDomain(forName: label) }
+    let fields: [DrivingTextField] = [.init(number: 1, width: 18, encoding: .utf8),
+                                     .init(number: 3, width: 18, encoding: .utf8)]
+    let scope = GlyphCalibrationStore.scope(isMedia: false, fields: fields)
+    let otherProfile = GlyphCalibrationStore.scope(isMedia: true, fields: fields)
+    let store = GlyphCalibrationStore(defaults: defaults)
+    store.save(.init(fields: [1: ["→"], 3: ["♫", "private track"]], enabled: true), scope: scope)
+    let reloaded = GlyphCalibrationStore(defaults: defaults)
+    XCTAssertEqual(reloaded.load(scope).fields, [1: ["→"], 3: ["♫"]])
+    XCTAssertTrue(reloaded.load(scope).enabled)
+    XCTAssertTrue(reloaded.load(otherProfile).fields.isEmpty)
+    XCTAssertTrue(reloaded.load(GlyphCalibrationStore.scope(isMedia: false, fields: [fields[0]])).fields.isEmpty)
+  }
+
+  func testSDKSerializationPreservesFixedProbePayloadIncludingSlashAndSpaces() throws {
+    let show = SDLShow()
+    show.mainField1 = "GLY [\\]"
+    show.mainField2 = "|I I  X|"
+    show.mainField3 = "GLY [♫]"
+    show.mainField4 = ""
+    let parameters = EcoSyncSDLSerializedParameters(show)
+    XCTAssertEqual(parameters["mainField1"] as? String, "GLY [\\]")
+    XCTAssertEqual(parameters["mainField2"] as? String, "|I I  X|")
+    XCTAssertEqual(parameters["mainField3"] as? String, "GLY [♫]")
+    XCTAssertEqual(parameters["mainField4"] as? String, "")
+    XCTAssertNil(parameters["softButtons"])
+    XCTAssertNil(parameters["mediaClock"])
+  }
+
+  func testRegistrationRecoveryKeepsFourSecondCooldownAfterParkedShow() {
+    var seconds = 10.0
+    var frames: [DrivingFrame] = []
+    let presenter = DrivingScreenPresenter(now: { seconds })
+    presenter.connect { frame, done in frames.append(frame); done(nil) }
+    presenter.updateDisplay(activeDisplay)
+    XCTAssertEqual(frames.count, 1)
+    seconds = 14
+    XCTAssertTrue(presenter.suspendForGraphics())
+    XCTAssertTrue(presenter.reserveGraphicsShow())
+    presenter.disconnect()
+    presenter.connect { frame, done in frames.append(frame); done(nil) }
+    seconds = 15
+    presenter.updateDisplay(activeDisplay)
+    XCTAssertEqual(frames.count, 1)
+    seconds = 18
+    presenter.flush()
+    XCTAssertEqual(frames.count, 2)
+    XCTAssertEqual(frames.last?.lines.map(\.id), [1, 2, 3, 4])
+    presenter.disconnect()
   }
 
   func testIsolatedGraphicDoesNotShowAfterLayoutRejectionOrFailedUpload() {
@@ -376,11 +522,14 @@ final class DrivingScreenTests: XCTestCase {
   }
 
   func testSDLMediaTypeDerivesLegacyMediaFlagWithoutChangingEmulator() {
-    let media = SmartDeviceLinkSession.lifecycleConfiguration(for: .vehicle(appID: "1234", profile: .media))
+    let media = SmartDeviceLinkSession.lifecycleConfiguration(for: .vehicle(appID: "1234"))
     XCTAssertEqual(media.appType, .media)
     XCTAssertTrue(media.isMedia)
     XCTAssertFalse(media.tcpDebugMode)
-    let standard = SmartDeviceLinkSession.lifecycleConfiguration(for: .vehicle(appID: "1234"))
+    let registration = SDLRegisterAppInterface(lifecycleConfiguration: media)
+    XCTAssertEqual(registration.appHMIType, [.media])
+    XCTAssertEqual(registration.isMediaApplication, NSNumber(value: true))
+    let standard = SmartDeviceLinkSession.lifecycleConfiguration(for: .vehicle(appID: "1234", profile: .standard))
     XCTAssertFalse(standard.isMedia)
     let emulator = SmartDeviceLinkSession.lifecycleConfiguration(for: .emulator(host: "localhost", port: 12345))
     XCTAssertFalse(emulator.isMedia)

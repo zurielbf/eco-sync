@@ -6,6 +6,79 @@ EcoSync es una aplicación privada de uso personal. Se instala directamente medi
 
 El propietario confirmó el registro con el **iPhone 18 Pro**, SDL **7.6.1** y el ID de desarrollo `1234` en la unidad original. EcoSync apareció en **Aplicaciones móviles** y SYNC mostró **EcoSync — Conectado**. En RPC **4.2**, el propietario verificó los cuatro campos de texto y los cambios dinámicos de navegación y medios simulados. SYNC cortó el texto antes del límite anunciado. Al elegir audio Bluetooth, EcoSync pareció pasar a HMI `BACKGROUND` y siguió registrado.
 
+## Conexión Multimedia predeterminada (compilación 10)
+
+**Conectar a Ford** en Inicio y en Ajustes usa el registro **Multimedia** validado en la compilación 7. SDL 7.6.1 convierte `appHMIType=MEDIA` en `isMediaApplication=true`. El mismo perfil se usa al recuperar el transporte o volver a registrar la pantalla. Si falla el registro, EcoSync muestra el motivo y ofrece **Reintentar** con Multimedia. [Configuración del tipo de aplicación en SDL](https://smartdevicelink.com/en/guides/iOS/getting-started/integration-basics-ios/)
+
+**Ajustes → Herramientas de desarrollo → Registro manual en Ford** permite elegir **Sin medios** para una comparación manual. La selección de prueba se guarda entre aperturas y se aplica al pulsar **Conectar con perfil de prueba**. La conexión habitual usa Multimedia aunque se haya guardado Sin medios para diagnóstico. El emulador TCP conserva su configuración sin medios.
+
+El permiso de Apple Music habilita los metadatos y controles de EcoSync. El registro en SYNC puede iniciarse antes de conceder ese permiso. Conectar o reintentar no envía comandos de reproducción ni reemplaza la cola de `SystemMusicPlayer.shared`. La bitácora registra rechazos, transiciones HMI, audio SDL y ruta de audio iOS. Comprueba por separado en el Ford si se mantiene la reproducción y si los cambios de pista desde Siri y Apple Watch llegan a EcoSync.
+
+## ECO-010-FIX-001 · Texto de registro en SYNC (compilación 9)
+
+En la última observación del propietario, SYNC mostró el encabezado, el reloj, el botón Menú y solo una línea de navegación. Las pruebas gráficas previas no produjeron un icono visible. La auditoría encontró que el diseño experimental podía volver a solicitarse al reconectar y que EcoSync descartaba campos cuyo ancho anunciado era inferior a 13 caracteres. Ambas rutas podían reducir el texto enviado. Falta comparar el nuevo log de envío con lo que dibuja la unidad para confirmar qué ocurrió en esa sesión.
+
+- En el Ford, la pantalla normal usa la plantilla de registro. Cuando SYNC anuncia los cuatro campos, se envían distancia y maniobra en `mainField1`, próxima calle en `mainField2`, título en `mainField3` y artista en `mainField4`. El log distingue los campos disponibles, los enviados o limpiados, la vigencia de la navegación y la presencia de metadatos sin guardar calles, títulos ni artistas.
+- EcoSync retiró **EcoSync — Conectado** y comprueba si SDL permite eliminar ese comando antiguo en el contexto de uso. La app registra cero comandos y cero botones propios. El fabricante controla Menú y su ubicación. SDL documenta que algunas plantillas pueden ocultarlo con el menú vacío según el fabricante. No hay constancia de una plantilla en este Ford que lo oculte y conserve los cuatro renglones. Se conservan Atrás y la salida nativa. [Menú principal de SDL](https://smartdevicelink.com/en/guides/iOS/displaying-a-user-interface/main-menu/)
+- La prueba gráfica física es temporal. Al terminar, fallar, salir de la vista, enviar la app al fondo o vencer el ensayo, EcoSync solicita volver al texto mediante un registro del mismo perfil. Si el contexto está bloqueado, la recuperación espera a un estado permitido. El primer envío normal vuelve a calcular el estado vigente y conserva el intervalo mínimo de cuatro segundos.
+- La prueba de símbolos registra el valor sintético serializado por el SDK, la respuesta y la observación física por separado. Solo guarda como compatibles los símbolos confirmados en el campo probado, para el perfil y la plantilla calibrados de este Ford. La opción de uso en texto es explícita. El ensayo de dos renglones permite comparar fuentes y espacios. Los resultados del Ford quedan pendientes y los pictogramas de varios renglones quedan fuera de la pantalla normal.
+- El diagnóstico registra los formatos de reloj de medios anunciados y el permiso de `SetMediaClockTimer`. El reloj de hora actual que se ve en el tablero no verifica un reloj de reproducción. La compilación 9 no envía un temporizador de medios. [SDLSetMediaClockTimer](https://smartdevicelink.com/en/docs/iOS/master/Classes/SDLSetMediaClockTimer/)
+
+### Validación con el Ford estacionado
+
+1. Con el EcoSport estacionado y el freno aplicado, abre la versión actual en el iPhone y conéctalo al USB de datos. Pulsa **Conectar a Ford** en Inicio, abre EcoSync desde **Aplicaciones móviles** en SYNC y confirma el perfil **Multimedia**, RPC **4.2**, HMI `FULL`, `DD_OFF` y permiso de `Show` en **Ajustes → Diagnóstico y bitácoras**. Anota el contexto informado por la unidad.
+2. Autoriza Apple Music, inicia una canción con título y artista en Música y prepara una ruta real con una próxima maniobra y calle. Después de un envío de texto, cuenta los renglones visibles y verifica qué dato aparece en cada uno. Abre Menú si aparece, comprueba si el comando antiguo está ausente y vuelve con Atrás. Anota aparte si se ve un tiempo de reproducción o solamente la hora del tablero.
+3. Si falta algún renglón, abre **Ajustes → Herramientas de desarrollo**, activa **El vehículo está estacionado** y, en **Texto de registro en SYNC**, pulsa **Volver a registrar y restaurar texto**. Si SYNC lo pide, selecciona EcoSync otra vez en **Aplicaciones móviles**. Guarda el número de **Renglones visibles** con **Registrar observación física**. Compara ese número con los campos anunciados y el envío de texto correlacionado.
+4. En **Prueba aislada de símbolos**, elige `mainField1` para flechas y alternativas ASCII, y `mainField3` para notas. Prueba un carácter por envío, con al menos cuatro segundos entre envíos. Confirma un símbolo únicamente si aparece completo y correcto. Prueba bloques según el ancho y la codificación anunciados. En **Probar espacios y alineación**, compara `|W W  X|` y `|I I  X|` para comprobar si se conservan los espacios y se alinean las barras. Termina la prueba y restaura el texto antes de activar **Usar los símbolos confirmados si prefieres texto**.
+5. Si repites un ensayo gráfico, registra primero la imagen como visible, parcial o ausente y espera que se recupere el texto. Revisa de nuevo los cuatro renglones con la ruta y Música activas. En MEDIA, registra por separado HMI, estado de audio SDL, salida iOS, fuente seleccionada en el Ford y si el audio se oye por las bocinas. La bitácora correspondiente está en **Ajustes → Diagnóstico y bitácoras**.
+
+## ECO-010 · Evidencia física y fiabilidad de SYNC
+
+### Bitácora física de compilación 7
+
+Se analizó localmente la sesión de la unidad Ford original, recuperada del iPhone con CoreDevice. La muestra inicial de 6,540 eventos coincide con el informe del propietario. Contiene 977 actualizaciones de navegación, precisión horizontal mediana de 2.35 m, 44 respuestas de texto `SUCCESS` y dos registros MEDIA aceptados. Se registraron por separado HMI `FULL`, audio SDL `AUDIBLE` y salida iOS `USBAudio`. El log no identifica qué fuente eligió el Ford ni si salió sonido por las bocinas.
+
+La sesión completa creció a 23,631 entradas distribuidas en tres archivos, con 3,091 actualizaciones, una mediana de 2.54 m sobre 3,786 muestras con precisión válida, 128 respuestas normales `SUCCESS` y cuatro registros MEDIA aceptados. No hubo rechazos de `Show` de texto registrados. Para medir `DD_ON`, se descartaron tramos que cruzaban una desconexión o un nuevo registro. Los tres tramos iniciales duraron 85, 110 y 232 s, con 84, 106 y 231 actualizaciones y cero `Show` de texto.
+
+### Política de pantalla
+
+`OnDriverDistraction` informa un estado de la HMI. `OnPermissionsChange` y `SDLPermissionManager` informan permisos de RPC y parámetros para el nivel HMI actual. La especificación general describe `Show` como actualización persistente de texto e imagen, con un mínimo de cuatro segundos y sin desplazamiento animado. Las capacidades de una plantilla se anuncian por separado. Las fuentes públicas revisadas no confirman una autorización específica para texto pasivo, `SetDisplayLayout`, `PutFile` o una plantilla especial durante `DD_ON` en el Ford RPC 4.2 probado. La ausencia de envíos durante esos tramos fue una decisión de EcoSync y no prueba un rechazo de Ford. [Estado de distracción SDL](https://smartdevicelink.com/en/docs/hmi/master/ui/ondriverdistraction/) · [Permisos SDL](https://smartdevicelink.com/en/docs/iOS/master/Classes/SDLPermissionManager/) · [SDLShow](https://smartdevicelink.com/en/docs/iOS/master/Classes/SDLShow/) · [Manual Ford AppLink](https://www.fordservicecontent.com/Ford_Content/Catalog/owner_information/2018-Ford-EcoSport-Owners-Manual-version-1_om_EN_US.pdf#page=355)
+
+EcoSync conserva el bloqueo prudente, registra permiso y distracción por separado, y no modifica el perfil ni fuerza parámetros. Conserva el estado más reciente mientras el envío está retenido. Al volver a un contexto permitido, valida la vigencia del GPS, envía el estado actual y limpia el campo de maniobra anterior cuando corresponde. Si SYNC retiene el último texto mientras hay bloqueo, EcoSync no puede borrarlo mediante un RPC bloqueado. Usa **Ajustes → Guía de voz** para recibir indicaciones vigentes por la ruta de audio que el iPhone tenga disponible.
+
+### Plantillas, formatos y símbolos
+
+La prueba anterior leyó `SetDisplayLayout`, pero generaba siempre una imagen de registro de 185 × 185. En el Ford, `LARGE_GRAPHIC_ONLY` anunció 770 × 255 y `GRAPHIC_WITH_TEXT` anunció 370 × 250. Ambos `PutFile` fueron aceptados y ambos `Show` devolvieron `WARNINGS`. La imagen de `GRAPHIC_WITH_TEXT` no fue visible. El tamaño discrepante fue un defecto de la prueba. La causa de `WARNINGS` y de la falta de imagen continúa pendiente porque la compilación 7 omitía `info`.
+
+La prueba ahora toma dimensiones y formatos dinámicos de `SetDisplayLayoutResponse` para cada plantilla. Genera PNG, BMP o JPEG opacos, con flecha blanca, borde y cuatro marcas de calibración. Si falta la resolución o el formato no aparece en la respuesta, omite la carga. Se aplica un límite local de 2,048 px por lado y 1,048,576 píxeles por imagen. Una respuesta aceptada permite registrar una observación física por separado. [Capacidades de pantalla SDL para RPC anteriores a 6.0](https://2406.smartdevicelink.com/en/guides/iOS/displaying-a-user-interface/adaptive-interface-capabilities/) · [SetDisplayLayoutResponse](https://smartdevicelink.com/en/docs/iOS/master/Classes/SDLSetDisplayLayoutResponse/)
+
+El ensayo de símbolos envía una muestra explícita por vez en la plantilla de texto de registro, con el mismo límite de cuatro segundos. Registra lo que conserva el SDK en la solicitud correlacionada y, por separado, lo que el usuario vio. Omite candidatos que no caben o que la codificación anunciada no conserva. Se incluyen flechas, giros, notas, bloques y alternativas ASCII. La compilación 9 conserva las observaciones compatibles según el campo y perfil, como se describe arriba.
+
+Los avisos y rechazos RPC guardan el código, correlación, duración e `info` sanitizado cuando está disponible. El destino del SDK 7.6.1 registra la severidad y el origen del formato documentado. Conserva términos técnicos permitidos y métricas breves, y omite contenido desconocido, credenciales, identificadores y datos de pantalla. [Formato de bitácora del SDK 7.6.1](https://github.com/smartdevicelink/sdl_ios/blob/7.6.1/SmartDeviceLink/public/SDLLogManager.m)
+
+### Procedimiento anterior de la compilación 8
+
+1. Estaciona el EcoSport, acciona el freno y deja el iPhone desbloqueado. Conéctalo al USB de datos y confirma SYNC **2.3.18095**, RPC **4.2**, HMI `FULL`, contexto visible y `DD_OFF` en **Ajustes → Diagnóstico y bitácoras**. Anota el perfil y el permiso de `Show`. Si el contexto se omite, anótalo y deja que EcoSync aplique su regla habitual de RPC 4.2.
+2. En **Ajustes → Herramientas de desarrollo**, activa **El vehículo está estacionado**. Prueba primero **GRAPHIC_WITH_TEXT → PNG → Aplicar plantilla y cargar imagen**. Revisa que tanto la capacidad como `PutFile` indiquen 370 × 250 si el Ford vuelve a anunciar esa medida. Tras al menos cuatro segundos, pulsa **Enviar flecha a SYNC**. Anota si ves la flecha, el borde y las cuatro marcas. Guarda el resultado, `info` sanitizado y la correlación de `Show`.
+3. Pulsa **Restaurar solo texto** y verifica los cuatro campos antes del siguiente formato. Repite por separado con **BMP** y **JPEG** si se anuncian, y con **LARGE_GRAPHIC_ONLY** si devuelve 770 × 255. Si se requiere un nuevo registro, confirma que vuelve el mismo perfil y que EcoSync está activo en SYNC.
+4. Con el texto de registro restaurado, abre **Prueba aislada de símbolos**. Envía un candidato por vez, con al menos cuatro segundos entre envíos. Pulsa **Símbolo visible y correcto** solo cuando coincide el carácter entre corchetes. Registra por separado ausente, sustituido u omitido por codificación. Pulsa **Terminar prueba y restaurar texto**.
+5. Para MEDIA, inicia una pista en Música con el vehículo detenido. Prueba primero **Sin medios** y luego **MEDIA · diagnóstico**, desconectando y esperando el cierre entre perfiles. Para cada perfil anota el registro, HMI, contexto, audio SDL, ruta iOS, fuente seleccionada en Ford y si se oye por las bocinas. Cambia o pausa la pista una vez con un control nativo. Comparte solo la bitácora correspondiente si deseas revisar la sesión.
+6. Para validar recuperación durante conducción, configura una ruta y la guía de voz antes de salir. Deja las pruebas estacionadas cerradas y los controles al pasajero. Compara la bitácora antes y después de un cambio natural de `DD_ON` a `DD_OFF`, con una maniobra avanzada o GPS degradado. Confirma que el siguiente `Show` elegible contiene el estado actual.
+
+## Experiencia automotriz en iPhone (ECO-009, compilación 7)
+
+- **Inicio** presenta un perfil vectorial original de la EcoSport, el estado de conexión en lenguaje cotidiano y accesos a Casa, Trabajo y Favoritos. Configura los dos primeros buscando un lugar real. Para cambiarlos o eliminarlos, mantén presionado el acceso en el panel de destinos. Durante una ruta, Inicio muestra la siguiente maniobra, el tiempo de llegada, la distancia restante y el control para detener.
+- **Navegar** usa MapKit a todo el ancho, búsqueda y recorte de cámara según la ruta seleccionada. La hoja nativa de tamaños mediano y grande reúne destinos, resultados y vista previa. La guía activa mantiene un panel compacto encima de la barra y el mapa visible. Se conserva la atribución de Apple. [Hojas de SwiftUI](https://developer.apple.com/documentation/swiftui/view-presentation)
+- **Música** prioriza la portada, la tipografía y los controles. Los títulos largos se desplazan únicamente en el iPhone, con texto completo para los tamaños de accesibilidad y con Reducir movimiento. El reproductor compacto usa el accesorio nativo de la barra en iOS 26.1 o posterior, y un área segura en sistemas anteriores. Mantiene su avance en una vista independiente. [Accesorio de barra de pestañas](https://developer.apple.com/documentation/swiftui/view/tabviewbottomaccessory(isenabled:content:))
+- **Ajustes** conserva la conexión, preferencias, diagnóstico, acceso a bitácoras y las herramientas existentes. El diseño utiliza superficies nativas claras y oscuras, azul eléctrico, una paleta grafito y marino, y rosa para Apple Music. El nuevo icono original usa una flecha y dos arcos de sincronización. La pantalla de lanzamiento usa un color del sistema sin espera artificial.
+- **Conexión.** Se conserva la detección automática de accesorios expuestos por iOS. La conexión sigue siendo manual porque un protocolo compartido no identifica de forma fiable al Ford ni confirma que una sesión iAP/AppLink esté autorizada. Una futura conexión automática requiere una prueba fiable de elegibilidad del accesorio y control contra intentos repetidos. [External Accessory](https://developer.apple.com/documentation/externalaccessory)
+
+### Biblioteca de Apple Music
+
+Con permiso, la biblioteca muestra listas, álbumes, artistas y canciones disponibles mediante `MusicLibraryRequest`. Abrir un artista consulta sus canciones en la biblioteca. La búsqueda de MusicKit se limita a la biblioteca autorizada. **Recientes** solicita pistas del historial mediante el servicio de Apple, sujeto a la cuenta, la suscripción, la configuración del historial y la conexión. Una biblioteca vacía sigue siendo utilizable y la app informa si no puede consultar una colección. [Biblioteca MusicKit](https://developer.apple.com/documentation/musickit/musiclibraryrequest), [búsqueda](https://developer.apple.com/documentation/musickit/musiclibrarysearchrequest), [recientes](https://developer.apple.com/documentation/musickit/musicrecentlyplayedrequest)
+
+Consultar la biblioteca no cambia la cola. Tocar explícitamente un elemento reproducible inicia ese contenido en `SystemMusicPlayer.shared`. La reproducción activa, la región, el catálogo y el permiso determinan qué contenido acepta Música. El servicio MusicKit del App ID debe estar habilitado para la integración correspondiente. [SystemMusicPlayer](https://developer.apple.com/documentation/musickit/systemmusicplayer), [servicio MusicKit para un App ID](https://developer.apple.com/help/account/services/musickit)
+
 ## Experiencia en iPhone y bitácoras (ECO-008)
 
 - **Inicio** reúne la conexión Ford, la ruta actual, favoritos y el reproductor compacto.
@@ -60,7 +133,7 @@ El script usa `~/Downloads/SmartDeviceLink-7.6.1.xcframework.zip` cuando está d
 
 El modo TCP usa la configuración de depuración del SDK y el ID de prueba `1234`. El modo físico usa la configuración iAP y muestra `1234` como **identificador de desarrollo no oficial**. El campo es editable y admite un ID autorizado para el ensayo. El uso personal y el valor `1234` no conceden autorización de Ford ni acceso de iOS al accesorio. El PoC desactiva el transporte secundario TCP de SDL, así que el modo físico permanece en iAP. La ubicación se solicita por separado al activar las funciones de navegación. [Configuración iOS de SDL](https://smartdevicelink.com/en/guides/iOS/getting-started/sdk-configuration/), [privacidad de red local de Apple](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)
 
-Cuando SDL confirma el registro, el adaptador lee versión RPC, datos de pantalla, plantillas, botones y diseños de menú cuando el sistema los anuncia. Espera a que el SDK esté listo y EcoSync tenga nivel HMI `FULL` antes de intentar `AddCommand`. Si la unidad anuncia diseños de menú o capacidades de pantalla y entrada compatibles con el menú de texto de SDL clásico, solicita **EcoSync — Conectado** como comando de texto y registra la respuesta. La selección genera un evento independiente. Versiones anteriores de SDL admiten comandos de menú de texto sin anunciar los diseños modernos. [Documentación oficial de SDL para iOS](https://smartdevicelink.com/en/guides/iOS/)
+Cuando SDL confirma el registro, el adaptador lee versión RPC, datos de pantalla, plantillas, botones y diseños de menú cuando el sistema los anuncia. El comando de prueba **EcoSync — Conectado** se usó en la validación inicial y fue retirado en la compilación 9. [Documentación oficial de SDL para iOS](https://smartdevicelink.com/en/guides/iOS/)
 
 ## Pantalla de conducción y audio (ECO-005)
 
@@ -70,7 +143,7 @@ Diagnóstico muestra versión RPC, campos, plantillas, capacidades gráficas y b
 
 ### Registro SDL y Música
 
-- **Sin medios** conserva el registro previo (`DEFAULT`, `isMediaApp=false`). **MEDIA · diagnóstico** requiere conceder acceso a Apple Music desde la pestaña **Música**. El SDK deriva `isMediaApp=true` del tipo `MEDIA`. Para comparar perfiles, pulsa **Desconectar**, espera a que termine el cierre, cambia el perfil y vuelve a conectar. El modo TCP sigue usando el perfil sin medios. [Guía de medios SDL](https://smartdevicelink.com/en/guides/iOS/displaying-a-user-interface/template-subscription-buttons/)
+- **Multimedia** es el perfil habitual de Ford. **Sin medios** conserva el registro previo (`DEFAULT`, `isMediaApp=false`) exclusivamente para pruebas manuales. Para comparar, desconecta y espera el cierre antes de usar **Registro manual en Ford**. [Guía de medios SDL](https://smartdevicelink.com/en/guides/iOS/displaying-a-user-interface/template-subscription-buttons/)
 - **Apple Music** usa `MusicAuthorization` y `SystemMusicPlayer`. Lee pista, artista y estado de la cola nativa y observa cambios de cola y reproducción, incluidos los que comunica Música tras un cambio externo. **Reproducir/Pausar**, **Anterior** y **Siguiente** actúan sobre la cola existente. Si MusicKit no ofrece una entrada, el proveedor consulta `MPMusicPlayerController.systemMusicPlayer`, que también emite notificaciones de pista y estado. Siri y Apple Watch quedan por probar con el teléfono real. Los controles se deshabilitan cuando falta permiso o una pista. [SystemMusicPlayer](https://developer.apple.com/documentation/musickit/systemmusicplayer), [Media Player](https://developer.apple.com/documentation/mediaplayer/mpmusicplayercontroller/systemmusicplayer)
 - El uso de Música exige permiso del usuario en iOS. Apple documenta MusicKit como servicio del App ID para su muestra de integración. Si Música no concede acceso o no entrega datos, verifica el permiso del usuario y el servicio MusicKit del identificador en Apple Developer. El proyecto declara `NSAppleMusicUsageDescription` y solicita acceso desde la interfaz. [Autorización de Música](https://developer.apple.com/documentation/musickit/musicauthorization), [servicio MusicKit para un App ID](https://developer.apple.com/help/account/services/musickit)
 - El registro `MEDIA`, la pista visible, **Ruta de audio iOS**, el estado de audio SDL y la fuente seleccionada en SYNC son observaciones distintas. EcoSync solo observa los tipos de salida de su sesión de iOS y no la activa. El audio de `SystemMusicPlayer` pertenece a Música. Sigue pendiente verificar si Ford muestra EcoSync como fuente y si alguna combinación mantiene HMI `FULL` durante la reproducción. [Ruta de audio de iOS](https://developer.apple.com/documentation/avfaudio/avaudiosession/currentroute)
@@ -126,7 +199,7 @@ Si ya concediste **Al usar la app** y activaste **Ubicación precisa**, prueba p
 
 ```sh
 xcodebuild -project EcoSync.xcodeproj -scheme EcoSync \
-  -destination 'platform=iOS Simulator,name=iPhone 17' \
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
   -parallel-testing-enabled NO test
 
 xcodebuild -project EcoSync.xcodeproj -scheme EcoSync \
@@ -168,28 +241,28 @@ Los nueve pictogramas se dibujan localmente. El modo híbrido reutiliza PNG del 
 
 La vista **Diseño visual de conducción** permite simular el desplazamiento local en pasos de un segundo. En SYNC, los textos largos se recortan con elipsis y se envían cero cuadros de desplazamiento. `Show` prohíbe el desplazamiento animado y exige un mínimo de cuatro segundos entre solicitudes. Texto, gráficos y prueba manual comparten ese intervalo, los permisos SDL y las restricciones HMI. [SDLShow](https://smartdevicelink.com/en/docs/iOS/master/Classes/SDLShow/)
 
-### Prueba estacionada de la flecha (ECO-007-FIX-001)
+### Prueba histórica de la flecha (ECO-007-FIX-001)
 
 El Ford anunció RPC **4.2**, un campo `graphic` de **185 × 185 px**, imágenes **STATIC / DYNAMIC** y formatos **BMP, JPEG y PNG**. El propietario observó cuatro campos de texto y siete `Show` aceptados. Sigue pendiente ver una imagen en la pantalla física. El registro por TCP de prueba aceptó PNG de **185 × 185 px**, referencias dinámicas y `Show` sin campos de texto en las tres plantillas. Esa prueba también confirmó el retorno al diseño de registro cuando el par no anunció una plantilla de texto.
 
 La compilación 4 abortó en la cola iAP del SDK. El reporte del iPhone mostró `SDLSystemCapabilityManager sdl_displayLayoutResponse:` → `SDLTextAndGraphicManager sdl_displayCapabilityDidUpdate` → `SDLRPCStruct isEqualToRPC:` → `NSDictionary isEqualToDictionary:` → `__NSFastEnumerationMutationHandler`. EcoSync deja de llamar a `defaultMainWindowCapability` desde la cola principal y toma copias de valores en el callback del SDK. El getter de SDL 7.6.1 modifica `windowID` sobre la misma estructura que compara el SDK. El reporte queda local y no contiene un fallo de codificación PNG. [Simbolicación de Apple](https://developer.apple.com/documentation/xcode/adding-identifiable-symbol-names-to-a-crash-report), [código SDL 7.6.1](https://github.com/smartdevicelink/sdl_ios/blob/7.6.1/SmartDeviceLink/public/SDLSystemCapabilityManager.m)
 
-1. Con el EcoSport estacionado, conecta el iPhone al USB de datos. Selecciona **Sin medios** en **Ajustes → Conexión Ford SYNC**, abre EcoSync en **Aplicaciones móviles** y confirma que aparecen los cuatro campos.
+1. Con el EcoSport estacionado, conecta el iPhone al USB de datos. Conecta con el perfil **Sin medios** en **Ajustes → Herramientas de desarrollo → Registro manual en Ford**, abre EcoSync en **Aplicaciones móviles** y confirma que aparecen los cuatro campos.
 2. En **Ajustes → Herramientas de desarrollo**, abre **Prueba aislada de gráficos en SYNC**. Activa **El vehículo está estacionado**, elige **GRAPHIC_WITH_TEXT** y pulsa **Aplicar plantilla y cargar flecha PNG**. EcoSync revisa el estado del gestor de archivos y los permisos antes de solicitar la plantilla.
 3. Espera la confirmación de `PutFile`. Pulsa **Enviar flecha a SYNC** una vez cumplido el intervalo de cuatro segundos desde el último `Show`. Comprueba visualmente la flecha grande blanca sobre fondo negro y marca **Sí se ve la flecha** o **No se ve la flecha**. La respuesta registra el nombre exacto, almacenamiento, estado HMI y los envíos del presentador. Solo el botón de observación registra la visibilidad física.
 4. Pulsa **Restaurar solo texto** y espera a que vuelvan los cuatro campos. Cuando no haya plantilla de regreso anunciada, observa el nuevo registro en la bitácora y selecciona EcoSync en **Aplicaciones móviles** si el Ford lo requiere. Repite de forma independiente con **TEXT_WITH_GRAPHIC** y **LARGE_GRAPHIC_ONLY** si aparecen anunciadas. Considera una prueba posterior de JPEG o BMP si el PNG se acepta y sigue invisible. El diseño compuesto se habilita solo para plantillas con flecha confirmada en esta ejecución.
 
 ### Diagnóstico MEDIA
 
-Haz un intento por separado con el mismo cable, iPhone y App ID. Autoriza Apple Music desde **Música**, desconecta **Sin medios** y espera el cierre completo. Selecciona **MEDIA · diagnóstico** y conecta. Revisa **Etapa MEDIA**, la respuesta de `RegisterAppInterface` y el estado HMI, audio SDL y ruta iOS. Si el registro fue aceptado y SDL termina la preparación, busca EcoSync en la pantalla del Ford y revisa si aparece como fuente. **Audio audible en SDL** describe la notificación recibida. La fuente de reproducción real se confirma escuchando y comprobando la selección en el Ford. La etapa exacta del intento físico anterior sigue pendiente de una captura en la nueva compilación.
+Haz un intento por separado con el mismo cable, iPhone y App ID. Autoriza Apple Music desde **Música**, desconecta **Sin medios** y espera el cierre completo. Pulsa **Conectar a Ford** para usar Multimedia. Revisa **Etapa multimedia**, la respuesta de `RegisterAppInterface` y el estado HMI, audio SDL y ruta iOS. Si el registro fue aceptado y SDL termina la preparación, busca EcoSync en la pantalla del Ford y revisa si aparece como fuente. **Audio audible en SDL** describe la notificación recibida. La fuente de reproducción se confirma escuchando y comprobando la selección en el Ford.
 
 ## Siguiente prueba con el Ford
 
 ### Comparar perfiles y audio con el vehículo estacionado
 
 1. Estaciona el EcoSport, aplica el freno y verifica SYNC **2.3.18095**. Empieza con Bluetooth desactivado en el iPhone y conecta un cable de datos al puerto multimedia USB. En la pestaña **Música**, concede acceso.
-2. En **Ford SYNC físico**, prueba **Sin medios**. Inicia una canción desde Música antes de abrir EcoSync en SYNC. Anota la fuente elegida por Ford, si el audio sigue sonando, HMI, contexto, estado de audio SDL y la ruta que informa iOS. Pausa la canción y vuelve a iniciar la reproducción desde el iPhone con EcoSync abierto en SYNC. Cambia de pista desde Música, Siri y Apple Watch si están disponibles y comprueba que permanece la sección de navegación.
-3. Pulsa **Desconectar** y espera a que termine el cierre. Selecciona **MEDIA · diagnóstico**, vuelve a conectar y repite ambas secuencias. Busca EcoSync entre las fuentes de audio de Ford. Si aparece, selecciónala y registra si se oye Música, si cambia la ruta, qué estado de audio informa SDL y si la pantalla conserva HMI `FULL`. Un registro aceptado no demuestra que el audio haya cambiado de fuente.
+2. En **Ford SYNC físico**, prueba **Sin medios** desde **Registro manual en Ford**. Inicia una canción desde Música antes de abrir EcoSync en SYNC. Anota la fuente elegida por Ford, si el audio sigue sonando, HMI, contexto, estado de audio SDL y la ruta que informa iOS. Pausa la canción y vuelve a iniciar la reproducción desde el iPhone con EcoSync abierto en SYNC. Cambia de pista desde Música, Siri y Apple Watch si están disponibles y comprueba que permanece la sección de navegación.
+3. Pulsa **Desconectar** y espera a que termine el cierre. Pulsa **Conectar a Ford** para usar Multimedia y repite ambas secuencias. Busca EcoSync entre las fuentes de audio de Ford. Si aparece, selecciónala y registra si se oye Música, si cambia la ruta, qué estado de audio informa SDL y si la pantalla conserva HMI `FULL`.
 4. Habilita Bluetooth con el cable USB conectado y repite los perfiles **Sin medios** y **MEDIA**. Selecciona **Audio Bluetooth** en el Ford como prueba separada y registra si cae a `BACKGROUND` mientras el registro sigue activo.
 5. En cada caso, inicia una ruta real a un destino público. Ajusta **Caracteres por renglón** desde 18 en **Ajustes → Pantalla** si SYNC recorta texto. Registra el resultado de `Show` y comprueba que la pista y la ruta vuelven tras una reconexión.
 
@@ -228,16 +301,22 @@ Apple delega al fabricante del accesorio MFi la autorización de aplicaciones de
 
 ## Lista de validación
 
-Para reproducir las pruebas automatizadas y generar las ocho capturas en el resultado de Xcode:
+Para reproducir las pruebas automatizadas y generar las capturas de pantallas y estados en el resultado de Xcode:
 
 ```sh
-xcodebuild -scheme EcoSync -destination 'platform=iOS Simulator,name=iPhone 17' \
+xcodebuild -scheme EcoSync -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
   -parallel-testing-enabled NO -resultBundlePath /tmp/EcoSync.xcresult test
 xcrun xcresulttool export attachments --path /tmp/EcoSync.xcresult \
   --output-path /tmp/EcoSync-capturas --filter '*.png'
 ```
 
 ### Simulator y emulador
+
+- [x] ECO-010, compilación 8. Pasaron 101 pruebas de la app en iPhone 17 Simulator y cinco pruebas de interfaz en iPhone 17 Pro Simulator. Incluyen recuperación tras 232 s con DD_ON, bloqueo por permiso independiente, texto de GPS vencido, tamaños y formatos de imagen, síntomas de codificación y saneamiento de avisos.
+- [x] ECO-010-FIX-001, compilación 9. Pasaron 105 pruebas de la app y cinco de interfaz en iPhone 17 Pro Simulator, incluidas asignación de campos angostos, calibración persistente, recuperación y límite de `Show`.
+- [x] Multimedia predeterminada, compilación 10. Pasaron 106 pruebas de la app y cinco de interfaz. Las pruebas verifican los parámetros de registro SDL, la preferencia de prueba tras reiniciar, el rechazo y los caminos de reintento y reconexión.
+
+- [x] ECO-009, compilación 7. Pasaron 97 pruebas de la app y cinco de interfaz en iPhone 17 Pro Simulator con iOS 26.4. Las capturas usan el viewport de 1206 × 2622 del dispositivo objetivo. El Simulator instalado no admite ejecutar el modelo iPhone 18 Pro. Los estados de Ford conectado, ruta y reproducción usan datos aislados de prueba.
 
 - [x] ECO-008, compilación 6: 95 pruebas unitarias y 3 de interfaz en iPhone 17 Simulator con iOS 26.4. Se capturaron las cuatro pestañas en claro y oscuro y se comprobó la apertura de una bitácora persistida desde Ajustes.
 - [x] ECO-007-FIX-001, compilación 5: 87 pruebas en iPhone 17 Simulator. El par TCP local confirmó las tres plantillas, el PNG dinámico exacto y la restauración mediante nuevo registro.
@@ -254,6 +333,15 @@ xcrun xcresulttool export attachments --path /tmp/EcoSync.xcresult \
 - [ ] App visible en la HMI del emulador, menú aceptado y selección recibida.
 
 ### iPhone y vehículo
+
+- [x] ECO-010, compilación 8. Compilación firmada, instalación, apertura y nuevo archivo en `Documents/Logs/` en el iPhone 18 Pro.
+- [x] ECO-010-FIX-001, compilación 9. Firma verificada, app instalada y abierta en el iPhone 18 Pro. Se comprobó un nuevo archivo en `Documents/Logs/`.
+- [x] Multimedia predeterminada, compilación 10. Firma verificada, app instalada y abierta en el iPhone 18 Pro. Se comprobó un nuevo archivo en `Documents/Logs/`.
+- [ ] ECO-010-FIX-001. Confirmar los cuatro renglones simultáneos, Menú y Atrás, símbolos visibles y recuperación física de la plantilla de registro en el Ford.
+- [ ] ECO-010. Validar en el Ford las imágenes a resolución nativa, cada símbolo visible, la recuperación física tras DD_ON y el sonido por las bocinas.
+
+- [x] ECO-009, compilación 7. Compilación firmada, instalación y apertura en iPhone 18 Pro con iOS 27.2.1. CoreDevice confirmó acceso a las bitácoras de EcoSync tras el arranque.
+- [ ] ECO-009. Confirmar biblioteca e historial con una cuenta autorizada, selección de música en la cola compartida y reproducción al navegar. Repetir el registro y el audio con la unidad Ford original.
 
 - [x] ECO-008, compilación 6: compilación firmada, instalación y apertura en iPhone 18 Pro con iOS 27.2.1. CoreDevice confirmó un archivo de la nueva sesión en `Documents/Logs/`.
 - [ ] ECO-008: autorizar Apple Music en el teléfono y comprobar portada y control de la cola con SYNC físico, la selección de fuente MEDIA y los cambios iniciados fuera de EcoSync. Volver a verificar las rutas y el GPS real con esta compilación.

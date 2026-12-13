@@ -17,16 +17,17 @@ enum ConnectionMode: String, CaseIterable, Identifiable {
 }
 
 enum SDLRegistrationProfile: String, CaseIterable, Identifiable {
-  case standard = "Sin medios"
-  case media = "MEDIA · diagnóstico"
+  case standard
+  case media
   var id: Self { self }
+  var title: String { self == .media ? "Multimedia" : "Sin medios" }
 }
 
 enum ConnectionConfiguration {
   static let developmentAppID = "1234"
 
   case emulator(host: String, port: UInt16)
-  case vehicle(appID: String, profile: SDLRegistrationProfile = .standard)
+  case vehicle(appID: String, profile: SDLRegistrationProfile = .media)
 
   var profile: SDLRegistrationProfile {
     if case .vehicle(_, let profile) = self { return profile }
@@ -43,7 +44,6 @@ enum ConnectionConfiguration {
 
 enum MediaDiagnosticStage: String {
   case idle = "Sin diagnóstico MEDIA"
-  case musicAuthorizationRequired = "Bloqueo local: permiso de Apple Music"
   case waitingForTransport = "Esperando transporte"
   case transportOpen = "Transporte abierto; esperando servicio RPC"
   case waitingForRegistration = "Esperando respuesta de registro"
@@ -126,7 +126,10 @@ final class ConnectionService: ObservableObject {
   @Published private(set) var events: [ConnectionEvent] = []
   @Published private(set) var isActive = false
   @Published private(set) var isClosing = false
-  @Published private(set) var registrationProfile = SDLRegistrationProfile.standard
+  @Published private(set) var registrationProfile = SDLRegistrationProfile.media
+  @Published var troubleshootingProfile: SDLRegistrationProfile {
+    didSet { preferences.set(troubleshootingProfile.rawValue, forKey: Self.troubleshootingProfileKey) }
+  }
   @Published private(set) var mediaStage = MediaDiagnosticStage.idle
   @Published private(set) var iosAudioRoute = "Sin datos"
 
@@ -136,6 +139,8 @@ final class ConnectionService: ObservableObject {
   private let makeSession: () -> any SDLSession
   private let timeout: Duration
   private let supportsAccessory: Bool
+  private let preferences: UserDefaults
+  private static let troubleshootingProfileKey = "fordTroubleshootingProfile"
 
   nonisolated static let platformSupportsAccessory: Bool = {
     #if targetEnvironment(simulator)
@@ -155,18 +160,35 @@ final class ConnectionService: ObservableObject {
     timeout: Duration = .seconds(45),
     supportsAccessory: Bool = ConnectionService.platformSupportsAccessory,
     appleMusicClient: (any SystemPlaybackClient)? = nil,
+    preferences: UserDefaults = .standard,
     makeSession: @escaping () -> any SDLSession
   ) {
     self.timeout = timeout
     self.supportsAccessory = supportsAccessory
     self.makeSession = makeSession
+    self.preferences = preferences
+    troubleshootingProfile = preferences.string(forKey: Self.troubleshootingProfileKey)
+      .flatMap(SDLRegistrationProfile.init(rawValue:)) ?? .media
     driving = DrivingScreenPresenter(appleMusicClient: appleMusicClient)
     graphicsProbe.recoverByRegistration = { [weak self] in self?.restoreRegistrationDefault() ?? false }
   }
 
-  func connect(
-    mode: ConnectionMode, host: String, port: String, appID: String,
-    profile: SDLRegistrationProfile = .standard
+  func connectToFord(appID: String) {
+    connect(mode: .vehicle, host: "", port: "", appID: appID, profile: .media)
+  }
+
+  func connectForTroubleshooting(appID: String) {
+    connect(mode: .vehicle, host: "", port: "", appID: appID, profile: troubleshootingProfile)
+  }
+
+  func connectToEmulator(host: String, port: String) {
+    connect(mode: .emulator, host: host, port: port, appID: "", profile: .standard)
+  }
+
+  var fordConnectionNeedsRetry: Bool { mode == .vehicle && state == .blocked }
+
+  private func connect(
+    mode: ConnectionMode, host: String, port: String, appID: String, profile: SDLRegistrationProfile
   ) {
     guard !isActive, !isClosing else { return }
     self.mode = mode
@@ -194,11 +216,6 @@ final class ConnectionService: ObservableObject {
       let identifier = appID.trimmingCharacters(in: .whitespacesAndNewlines)
       guard !identifier.isEmpty else {
         fail("Ingresa el ID de aplicación SDL para la prueba en el vehículo.")
-        return
-      }
-      guard profile != .media || driving.hasAuthorizedMusic else {
-        setMediaStage(.musicAuthorizationRequired)
-        fail("Autoriza Apple Music en la pestaña Música antes de registrar EcoSync como MEDIA.")
         return
       }
       configuration = .vehicle(appID: identifier, profile: profile)

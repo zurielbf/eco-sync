@@ -13,7 +13,7 @@ struct DiagnosticsView: View {
           LabeledContent("Estado", value: connection.state.rawValue)
           LabeledContent("Transporte", value: connection.mode?.transport ?? "Sin sesión")
           LabeledContent("Registro SDL", value: connection.registration.rawValue)
-          LabeledContent("Perfil SDL", value: connection.registrationProfile.rawValue)
+          LabeledContent("Perfil SDL", value: connection.registrationProfile.title)
           if connection.registrationProfile == .media {
             LabeledContent("Etapa MEDIA", value: connection.mediaStage.rawValue)
           }

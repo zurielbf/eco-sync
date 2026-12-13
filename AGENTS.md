@@ -1,7 +1,7 @@
 # AGENTS.md — EcoSync
 
 ## Mission
-EcoSync is an experimental, read-only-first iOS companion application for private, personal use with a factory Ford EcoSport 2018 Impulse head unit. The owner verified the initial Ford AppLink / SmartDeviceLink (SDL) connection with the factory unit. EcoSync uses Apple Maps routes and foreground or active background Core Location guidance. ECO-008 adds a native four-tab iPhone experience and persistent local diagnostics. The standard and diagnostic MEDIA profiles continue to support Apple Music metadata and controls. Record which features have been demonstrated on the owner's hardware.
+EcoSync is an experimental, read-only-first iOS companion application for private, personal use with a factory Ford EcoSport 2018 Impulse head unit. The owner verified the initial Ford AppLink / SmartDeviceLink (SDL) connection with the factory unit. EcoSync uses Apple Maps routes and foreground or active background Core Location guidance. The iPhone experience uses native tabs, a full-screen MapKit surface, the shared Apple Music player and persistent local diagnostics. MEDIA is the production Ford registration profile. Record which features have been demonstrated on the owner's hardware.
 
 EcoSync is installed locally with development signing. App Store publication, TestFlight, commercial distribution, and monetization are outside the project scope.
 
@@ -10,7 +10,7 @@ EcoSync is installed locally with development signing. App Store publication, Te
 - Original radio reports **SYNC 3 version 2.3.18095**.
 - Small **non-touchscreen** display with physical buttons and rotary OK control, plus USB ports and Bluetooth.
 - Target physical device: **iPhone 18 Pro**. Previous audio playback and browsing over USB and Bluetooth were observed on an iPhone 17.
-- The owner verified EcoSync in the native SYNC Mobile Apps menu using SDL iOS SDK **7.6.1** and development ID `1234`. The head unit displayed **EcoSync — Conectado**. On RPC **4.2**, the owner verified rendering of all four text fields and dynamic updates for simulated navigation and media. The head unit clipped lines earlier than advertised. Selecting Bluetooth audio appeared to move EcoSync to HMI BACKGROUND while it remained registered. ECO-005 audio coexistence and MEDIA source selection remain to be verified.
+- The owner verified EcoSync in the native SYNC Mobile Apps menu using SDL iOS SDK **7.6.1** and development ID `1234`. The head unit displayed **EcoSync — Conectado**. On RPC **4.2**, the owner verified rendering of all four text fields and dynamic updates for simulated navigation and media. The head unit clipped lines earlier than advertised. Selecting Bluetooth audio appeared to move EcoSync to HMI BACKGROUND while it remained registered. Build 7 physical logs confirm successful MEDIA registration, HMI FULL, SDL AUDIBLE and iOS USBAudio. Speaker output, Ford source selection and coexistence remain separate observations.
 - Music playback and USB connectivity are **not** proof that SDL registration works.
 - No CarPlay, graphics projection, arbitrary head-unit UI, vehicle data access or application approval has been verified.
 
@@ -37,10 +37,20 @@ EcoSync is installed locally with development signing. App Store publication, Te
 - Minimum iOS version and Xcode/Swift versions should be selected based on the installed tooling and SDK compatibility, then recorded in README.
 
 ## iPhone design and persistent diagnostics
+- ECO-009 uses an original EcoSport side-profile illustration and EcoSync icon. Keep the vehicle hero compact, use navy and electric blue for vehicle and route actions, and reserve rose for Apple Music. Reuse EcoDesign, EcoPressStyle, the destination shortcuts, the maneuver/readout views and album-art rendering.
+- Keep the map behind destination search and route information. Use native sheet detents for destinations and route preview, and a compact guidance panel during navigation. Keep map controls and Apple attribution visible.
+- Use the native tab accessory on iOS 26.1 and later for the mini player, with a safe-area inset on earlier systems. Keep animation local. Respect Reduce Motion for marquee and prefer wrapping at accessibility sizes.
+- Browse the authorized Apple Music library through MusicKit. Browse, filter and open artists without replacing the queue. Only an explicit playback action may replace the existing SystemMusicPlayer queue. Requests and artwork stay within Apple's frameworks, and no library item or play history belongs in diagnostics.
+- Keep Ford connection user-initiated. Accessory discovery reports visible protocol matches, which do not identify an authorized target or guarantee SDL registration.
+- Use the validated SDL MEDIA registration configuration for normal Ford connections, retries and reconnections. The SDK maps `appHMIType=MEDIA` to `isMediaApplication=true`. Keep the persisted troubleshooting profile and manual non-media registration under Developer Tools. Report the failure and expose retry with the same profile when MEDIA is rejected. Keep Music authorization separate from registration and preserve the shared system playback queue.
 - Use the native SwiftUI Inicio, Navegar, Música and Ajustes tabs in Spanish (Mexico). Share typography, spacing, surface, radius and electric-blue accent tokens through EcoDesign. Respect system light/dark appearance, Dynamic Type, accessible controls and Reduce Motion. Keep high-frequency updates local to the affected values.
 - Use PersistentLog for disk diagnostics. Keep the bounded connection and navigation histories for the diagnostic panels. Serialize file writes off the main thread, use UTC timestamps and session-local sequence numbers, flush on important errors and background transitions, and keep rolled files subject to the user's storage limit.
 - Expose only the user-facing Documents/Logs directory through Files. Keep bookmarks, preferences and staging files in private app storage. Export only through a user-initiated share sheet or document picker.
-- Persist structured diagnostics from controlled text and numeric metrics. Exclude raw SDK payloads, credentials, vehicle/accessory identifiers, destination details, track names and precise GPS coordinates. Report capabilities and timing through safe fields. The SDK log target captures warning/error occurrences and discards its formatted text. Restricted iOS system logs and crash reports remain outside the in-app log.
+- Persist structured diagnostics from controlled text and numeric metrics. Exclude raw SDK payloads, credentials, vehicle/accessory identifiers, destination details, track names and precise GPS coordinates. Report capabilities and timing through safe fields. The SDK log target retains documented severity and source metadata with allowlisted diagnostic wording. Sanitize RPC info and never persist echoed text or raw SDK payloads. Restricted iOS system logs and crash reports remain outside the in-app log.
+
+## Ford reliability
+- Treat driver-distraction status, HMI context, current permissions and template capabilities as independent signals. Keep the conservative DD_ON display hold until Ford-specific permission is verified. Keep the latest fresh route state and honor the four-second Show interval. Voice guidance remains separate from SDL.
+- Run image and glyph probes parked and with DD_OFF. Size calibration images from SetDisplayLayoutResponse. Record visibility independently of RPC success. Use the registration-default layout on the physical Ford for normal driving text. Offer a glyph fallback only for characters physically confirmed on the target Ford in the applicable field, profile, and layout. Preserve native Back and exit.
 
 ## Code conventions
 - 2-space indentation for Swift, JSON, YAML, Markdown code examples where practical.
