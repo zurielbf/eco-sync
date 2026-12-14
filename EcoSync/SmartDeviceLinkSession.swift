@@ -508,10 +508,8 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
   private func refreshCapabilities() {
     guard isReady, let manager else { return }
     let policy = drivingDisplay(manager: manager)
-    let textPermissions = (1...4).map { field in
-      manager.permissionManager.isPermissionParameterAllowed(.show, parameter: "mainField\(field)") ? "sí" : "no o sin datos"
-    }.joined(separator: "/")
-    let detail = "Política de pantalla · DD=\(policy.distraction ?? "ausente") · HMI=\(policy.hmi.level ?? "ausente") · contexto=\(policy.hmi.context ?? "ausente") · audio=\(policy.hmi.audio ?? "ausente") · permiso Show=\(policy.showAllowed) · campos 1–4=\(textPermissions) · envío=\(policy.blockers.isEmpty ? "elegible" : "retenido")"
+    let textPermissions = policy.showTextPermissions.map { $0 ? "sí" : "no o sin datos" }.joined(separator: "/")
+    let detail = "Política de pantalla · DD=\(policy.distraction ?? "ausente") · HMI=\(policy.hmi.level ?? "ausente") · contexto=\(policy.hmi.context ?? "ausente") · audio=\(policy.hmi.audio ?? "ausente") · permiso Show=\(policy.showAllowed) · campos 1–4=\(textPermissions) · pasivo=\(policy.passiveEligibility)"
     if detail != lastDisplayPolicy {
       lastDisplayPolicy = detail
       onEvent?(.diagnostic(detail))
@@ -546,6 +544,7 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
     fields += newDiagnostics
     fields.append(.init(id: "Plantilla activa de EcoSync", value: graphics?.activeLayoutDescription ?? "Registro · texto"))
     fields.append(.init(id: "Menú de EcoSync", value: "0 comandos · 0 botones personalizados"))
+    fields.append(.init(id: "Actualización pasiva", value: policy.passiveEligibility))
     fields.append(.init(id: "Formatos de reloj multimedia", value: announced(advertised?.mediaClockFormats ?? [])))
     fields.append(.init(id: "Permiso de reloj multimedia", value: manager.permissionManager.isRPCNameAllowed(.setMediaClockTimer) ? "Sí" : "No informado"))
     let snapshot = fields.filter { field in
@@ -692,6 +691,9 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
     }
     return DrivingDisplay(
       fields: fields, hmi: hmi, showAllowed: manager.permissionManager.isRPCNameAllowed(.show),
+      showTextPermissions: (1...4).map {
+        manager.permissionManager.isPermissionParameterAllowed(.show, parameter: "mainField\($0)")
+      },
       isRPC42: rpc42,
       distraction: distraction, lastExplicitContext: lastExplicitContext
     )
@@ -782,7 +784,8 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
           completion(nil)
         } else {
           let failure = DrivingShowFailure.fromSDL(code: result.code, receivedResponse: response != nil)
-          self.onEvent?(.diagnostic(failure.message))
+          let followup = failure.retryable ? "reintento limitado" : (failure.payloadSpecific ? "espera otro texto" : "espera contexto o permisos")
+          self.onEvent?(.diagnostic("Show: \(result.description) · decisión=\(followup) · pasivo=\(display.passiveEligibility)"))
           completion(failure)
         }
         self.graphics?.advanceVisualTransition()

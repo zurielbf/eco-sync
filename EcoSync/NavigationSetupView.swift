@@ -659,7 +659,7 @@ struct GPSDiagnosticView: View {
         LabeledContent("Rumbo", value: gps.courseValid.map { $0 ? "Válido" : "No válido" } ?? "No disponible")
         LabeledContent("Último callback", value: age(gps.lastCallback, at: context.date))
         LabeledContent("Distancia a la ruta", value: measurement(gps.deviation, unit: "m"))
-        LabeledContent("Paso actual", value: step(gps))
+        LabeledContent("Próxima maniobra", value: step(gps))
         LabeledContent("Última posición GPS válida", value: age(gps.lastValidPosition, at: context.date))
         LabeledContent("Posiciones GPS válidas", value: gps.validPositions.formatted())
         LabeledContent(provider.isNavigating ? "Aceptadas para guiar" : "Muestras aceptadas",

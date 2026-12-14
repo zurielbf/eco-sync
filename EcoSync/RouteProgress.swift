@@ -23,15 +23,26 @@ struct RoutePath {
 
   var length: Double { offsets.last ?? 0 }
 
+  private func segment(at distance: Double) -> Int? {
+    guard distance >= 0, let end = offsets.firstIndex(where: { $0 > distance }), end > 0 else { return nil }
+    return end - 1
+  }
+
+  func point(at distance: Double) -> MKMapPoint? {
+    if distance >= length { return points.last }
+    guard let index = segment(at: distance) else { return nil }
+    let a = points[index], b = points[index + 1]
+    let fraction = (distance - offsets[index]) / (offsets[index + 1] - offsets[index])
+    return MKMapPoint(x: a.x + (b.x - a.x) * fraction, y: a.y + (b.y - a.y) * fraction)
+  }
+
   func turn(at offset: Double) -> Maneuver? {
     func bearing(at distance: Double) -> Double? {
-      guard distance >= 0, distance < length,
-            let end = offsets.firstIndex(where: { $0 > distance }), end > 0 else { return nil }
-      let a = points[end - 1]
-      let b = points[end]
+      guard let index = segment(at: distance) else { return nil }
+      let a = points[index], b = points[index + 1]
       return atan2(b.x - a.x, a.y - b.y) * 180 / .pi
     }
-    guard let before = bearing(at: offset - 12), let after = bearing(at: offset + 12) else { return nil }
+    guard let before = bearing(at: offset - 1), let after = bearing(at: offset + 1) else { return nil }
     let change = (after - before).remainder(dividingBy: 360)
     guard (35..<135).contains(abs(change)) else { return nil }
     return change < 0 ? .left : .right
@@ -59,42 +70,86 @@ struct RouteInstruction {
   let text: String
   let street: String?
   let maneuver: Maneuver?
+  let sourceStep: Int?
+
+  init(offset: Double, text: String, street: String?, maneuver: Maneuver?, sourceStep: Int? = nil) {
+    self.offset = offset
+    self.text = text
+    self.street = street
+    self.maneuver = maneuver
+    self.sourceStep = sourceStep
+  }
+
+  var streetSource: String { street == nil ? "ausente" : "instrucción del paso" }
 }
 
 struct NavigationRoute: Identifiable {
+  struct StepGeometry {
+    let points: [MKMapPoint]
+    let distance: Double
+    let instruction: String
+  }
+
   let id = UUID()
   let path: RoutePath
   let stops: [RouteInstruction]
+  let stepStarts: [(index: Int, offset: Double)]
   let distance: CLLocationDistance
   let travelTime: TimeInterval
 
-  init(path: RoutePath, stops: [RouteInstruction], distance: Double, travelTime: TimeInterval) {
+  init(path: RoutePath, stops: [RouteInstruction], distance: Double, travelTime: TimeInterval,
+       stepStarts: [(index: Int, offset: Double)] = []) {
     self.path = path
     self.stops = stops
     self.distance = distance
     self.travelTime = travelTime
+    self.stepStarts = stepStarts
   }
 
   init(_ route: MKRoute) {
     let path = RoutePath(points: Self.points(route.polyline))
-    var mapped: [RouteInstruction] = []
-    var expected = 0.0
-    for step in route.steps {
-      let length = max(0, step.distance)
-      defer { expected += length }
-      let instruction = step.instructions.trimmingCharacters(in: .whitespacesAndNewlines)
-      guard !instruction.isEmpty, let start = Self.points(step.polyline).first else { continue }
-      let hint = route.distance > 0 ? expected / route.distance * path.length : expected
-      let previous = mapped.last?.offset ?? 0
-      let candidates = path.matches(for: start.coordinate).filter { $0.along >= previous && $0.deviation <= 25 }
-      guard let match = candidates.min(by: {
-        $0.deviation + abs($0.along - hint) * 0.08 < $1.deviation + abs($1.along - hint) * 0.08
-      }) else { continue }
-      let localized = Self.localizedInstruction(instruction)
-      mapped.append(.init(offset: match.along, text: localized.text, street: localized.street,
-                          maneuver: localized.maneuver ?? Self.geometricTurn(instruction, at: match.along, on: path)))
+    let steps = route.steps.map {
+      StepGeometry(points: Self.points($0.polyline), distance: $0.distance, instruction: $0.instructions)
     }
-    self.init(path: path, stops: mapped, distance: route.distance, travelTime: route.expectedTravelTime)
+    self.init(path: path, steps: steps, distance: route.distance, travelTime: route.expectedTravelTime)
+  }
+
+  init(path: RoutePath, steps: [StepGeometry], distance: Double, travelTime: TimeInterval) {
+    var mapped: [RouteInstruction] = []
+    var starts: [(index: Int, offset: Double)] = []
+    var expected = 0.0
+    for (index, step) in steps.enumerated() {
+      let geometry = RoutePath(points: step.points)
+      let length = geometry.length > 0 ? geometry.length : max(0, step.distance)
+      let instruction = step.instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+      let hint = expected
+      expected += length
+      guard let start = step.points.first else { continue }
+      let previous = starts.last?.offset ?? 0
+      let sampleDistance = min(18, geometry.length)
+      let outgoing = geometry.point(at: sampleDistance)
+      func score(_ match: RoutePath.Match) -> Double {
+        let continuationError = outgoing.flatMap { point in
+          path.point(at: match.along + sampleDistance).map { point.distance(to: $0) }
+        } ?? 0
+        return match.deviation + continuationError + abs(match.along - hint) * 0.15
+      }
+      let candidates = path.matches(for: start.coordinate).filter { $0.along + 1 >= previous && $0.deviation <= 25 }
+      guard let match = candidates.min(by: { score($0) < score($1) }) else { continue }
+      let offset = max(previous, match.along)
+      starts.append((index, offset))
+      expected = offset + length
+
+      // MapKit associates an instruction with the leg it enters. Arrival belongs to the destination.
+      guard !instruction.isEmpty else { continue }
+      let localized = Self.localizedInstruction(instruction)
+      let maneuver = localized.maneuver ?? Self.geometricTurn(instruction, at: offset, on: path)
+      mapped.append(.init(offset: maneuver == .arrival ? path.length : offset,
+                          text: localized.text.isEmpty ? "Sigue la ruta" : localized.text,
+                          street: localized.street, maneuver: maneuver, sourceStep: index))
+    }
+    self.init(path: path, stops: mapped.sorted { $0.offset < $1.offset },
+              distance: distance, travelTime: travelTime, stepStarts: starts)
   }
 
   private static func points(_ polyline: MKPolyline) -> [MKMapPoint] {
@@ -106,6 +161,10 @@ struct NavigationRoute: Identifiable {
       ("make a u-turn", "Da vuelta en U", .uTurn),
       ("bear left", "Gira levemente a la izquierda", .slightLeft),
       ("bear right", "Gira levemente a la derecha", .slightRight),
+      ("take a slight left", "Gira levemente a la izquierda", .slightLeft),
+      ("take a slight right", "Gira levemente a la derecha", .slightRight),
+      ("take a sharp left", "Gira a la izquierda", .left),
+      ("take a sharp right", "Gira a la derecha", .right),
       ("turn slightly left", "Gira levemente a la izquierda", .slightLeft),
       ("turn slightly right", "Gira levemente a la derecha", .slightRight),
       ("turn left", "Gira a la izquierda", .left),
@@ -132,9 +191,20 @@ struct NavigationRoute: Identifiable {
     ]
 
     // Match the command before reading the road name. Place names may themselves contain directions.
-    let lower = instruction.lowercased()
+    let separators = [",", ";", " and then ", " then ", " and turn ", " y luego ", " luego ", " después ",
+                      " a continuación ", " y gira ", " y da vuelta ", " y toma ", " y continúa "]
+    let boundary = separators.compactMap { instruction.range(of: $0, options: .caseInsensitive) }
+      .min { $0.lowerBound < $1.lowerBound }
+    let clause = (boundary.map { String(instruction[..<$0.lowerBound]) } ?? instruction)
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    let lower = clause.lowercased()
+    if ["arrive at", "the destination is", "llegarás", "el destino está", "tu destino está"].contains(where: { lower.hasPrefix($0) }) {
+      return ("Llegaste al destino", nil, .arrival)
+    }
+    if ["at the roundabout", "en la glorieta", "en la rotonda"].contains(where: { lower == $0 }) {
+      return ("Entra a la glorieta", nil, nil)
+    }
     let markers = [" onto ", " on ", " hacia ", " sobre ", " por "]
-    let clause = instruction.split(separator: ",", maxSplits: 1).first.map(String.init) ?? instruction
     let roadRange = markers.compactMap { clause.range(of: $0, options: .caseInsensitive) }
       .min { $0.lowerBound < $1.lowerBound }
     let command = roadRange.map { String(clause[..<$0.lowerBound]).lowercased() } ?? lower
@@ -146,7 +216,7 @@ struct NavigationRoute: Identifiable {
       return (text, street, entry.2)
     }
     if let entry = spanish.first(where: { command == $0.0 || command.hasPrefix($0.0 + " ") }) {
-      return (instruction, streetName(in: clause, after: roadRange), entry.1)
+      return (clause, streetName(in: clause, after: roadRange), entry.1)
     }
     return ("", nil, nil)
   }
@@ -201,6 +271,12 @@ enum GPSRejection: String {
 }
 
 struct RouteProgress {
+  enum StepAdvancement: String {
+    case unchanged = "sin cambio"
+    case confirming = "esperando segunda muestra por maniobra"
+    case crossed = "cruce confirmado por dos muestras"
+  }
+
   struct Settings {
     var maximumAccuracy = 35.0
     var freshness: TimeInterval = 12
@@ -219,11 +295,16 @@ struct RouteProgress {
   private(set) var lastTimestamp: Date?
   private(set) var rejection: GPSRejection?
   private(set) var deviation: Double?
-  var currentStep: Int? { lastMatch != nil && passed < route.stops.count ? passed : nil }
+  private(set) var stepAdvancement = StepAdvancement.unchanged
+  var upcomingManeuverIndex: Int? { lastMatch != nil && passed < route.stops.count ? passed : nil }
+  var activeStepIndex: Int? {
+    guard lastMatch != nil else { return nil }
+    return route.stepStarts.last { $0.offset <= along }?.index
+  }
   private var along = 0.0
   private var lastMatch: Date?
   private var passed = 0
-  private var advanceCount = 0
+  private var pendingCrossing: (along: Double, accuracy: Double)?
   private var offCount = 0
   private var firstOff: Date?
   private var arrivalCount = 0
@@ -255,6 +336,7 @@ struct RouteProgress {
   mutating func update(_ fix: CLLocation, now: Date, lastReroute: Date?) -> Update {
     deviation = nil
     rejection = nil
+    stepAdvancement = .unchanged
     guard lastTimestamp.map({ fix.timestamp > $0 }) ?? true else {
       rejection = .outOfOrder
       return .ignored
@@ -276,7 +358,7 @@ struct RouteProgress {
     let acquiring = lastMatch == nil
     let offThreshold = max(settings.offRouteDistance, fix.horizontalAccuracy * 1.5)
     if nearest.deviation > offThreshold {
-      advanceCount = 0
+      pendingCrossing = nil
       arrivalCount = 0
       pendingMatch = nil
       if acquiring {
@@ -319,10 +401,16 @@ struct RouteProgress {
 
     // Clamped endpoints of consecutive polyline segments describe the same local valley.
     // Only another local minimum can compete with the best projection.
+    let boundary = passed < route.stops.count ? route.stops[passed].offset : nil
     let bySegment = Dictionary(uniqueKeysWithValues: viable.map { ($0.segment, $0) })
     let ambiguous = viable.contains { candidate in
+      let separated = abs(candidate.along - best.along) > max(30, fix.horizontalAccuracy * 2)
+      let eitherSideOfTurn = boundary.map {
+        abs(candidate.segment - best.segment) > 1 &&
+          min(candidate.along, best.along) < $0 - 3 && max(candidate.along, best.along) > $0 + 3
+      } ?? false
       guard candidate.deviation <= best.deviation + max(6, fix.horizontalAccuracy * 0.7),
-            abs(candidate.along - best.along) > max(30, fix.horizontalAccuracy * 2) else { return false }
+            separated || eitherSideOfTurn else { return false }
       return [candidate.segment - 1, candidate.segment + 1].allSatisfy { segment in
         bySegment[segment].map { $0.deviation >= candidate.deviation } ?? true
       }
@@ -345,7 +433,7 @@ struct RouteProgress {
         rejection = .confirmingPosition
         return .uncertain(best.deviation)
       }
-      advanceCount = 0
+      pendingCrossing = nil
     }
     pendingMatch = nil
     lastMatch = fix.timestamp
@@ -358,24 +446,35 @@ struct RouteProgress {
     arrivalCount = nearEnd ? arrivalCount + 1 : 0
     if arrivalCount >= 2 { return .arrived }
 
-    let crossingThreshold = max(10, fix.horizontalAccuracy * 0.7)
-    if passed < route.stops.count, confirmedAlong > route.stops[passed].offset + crossingThreshold {
-      advanceCount += 1
-      if advanceCount < 2 {
-        rejection = .confirmingTurn
-        return .uncertain(best.deviation)
+    let position = (along: confirmedAlong, accuracy: fix.horizontalAccuracy)
+    // Reuse the pair only for boundaries cleared by both fixes independently.
+    if let pendingCrossing {
+      while cleared(passed, by: pendingCrossing), cleared(passed, by: position) {
+        passed += 1
+        stepAdvancement = .crossed
       }
-      repeat { passed += 1 } while passed < route.stops.count &&
-        confirmedAlong > route.stops[passed].offset + crossingThreshold
-      advanceCount = 0
-    } else {
-      advanceCount = 0
     }
-    return .progress(along: along, maneuver: currentStep, deviation: best.deviation)
+    pendingCrossing = nil
+    if cleared(passed, by: position) {
+      pendingCrossing = position
+      if stepAdvancement == .unchanged { stepAdvancement = .confirming }
+      rejection = .confirmingTurn
+      return .uncertain(best.deviation)
+    }
+    return .progress(along: along, maneuver: upcomingManeuverIndex, deviation: best.deviation)
+  }
+
+  private func cleared(_ index: Int, by position: (along: Double, accuracy: Double)) -> Bool {
+    guard route.stops.indices.contains(index) else { return false }
+    let offset = route.stops[index].offset
+    let spacing = route.stops.indices.contains(index + 1) ? route.stops[index + 1].offset - offset : 0
+    // Leave room to present a close next turn when two accurate fixes agree on the crossing.
+    let minimum = spacing > 1 ? min(10, max(3, spacing * 0.35)) : 10
+    return position.along - offset > max(minimum, position.accuracy * 0.7)
   }
 
   private mutating func resetEvidence() {
-    advanceCount = 0
+    pendingCrossing = nil
     arrivalCount = 0
     offCount = 0
     firstOff = nil

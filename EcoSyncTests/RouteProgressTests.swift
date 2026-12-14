@@ -199,6 +199,13 @@ final class RouteProgressTests: XCTestCase {
     XCTAssertNil(NavigationRoute.localizedInstruction("Gira a la derecha").street)
     XCTAssertNil(NavigationRoute.localizedInstruction("Turn right onto the ramp").street)
     XCTAssertEqual(NavigationRoute.localizedInstruction("At a complicated junction").text, "")
+    let compound = NavigationRoute.localizedInstruction("Gira a la derecha por Calle Uno, después gira a la izquierda por Calle Dos")
+    XCTAssertEqual(compound.text, "Gira a la derecha por Calle Uno")
+    XCTAssertEqual(compound.street, "Calle Uno")
+    XCTAssertEqual(compound.maneuver, .right)
+    XCTAssertEqual(NavigationRoute.localizedInstruction("Gira a la derecha por Calle Uno y gira a la izquierda por Calle Dos").text,
+                   "Gira a la derecha por Calle Uno")
+    XCTAssertEqual(NavigationRoute.localizedInstruction("Take a slight left onto Calle Uno").maneuver, .slightLeft)
     let navigation = NavigationState(status: .running, maneuver: .right, meters: 350,
                                      instruction: "Gira a la derecha", updatedAt: epoch)
     let fields = (1...4).map { DrivingTextField(number: $0, width: 20, encoding: .utf8) }
@@ -206,6 +213,155 @@ final class RouteProgressTests: XCTestCase {
                                                 media: .init(title: "Pista", artist: "Artista"),
                                                 fields: fields))
     XCTAssertEqual(frame.lines.map(\.text), ["350 m | Derecha", "", "Pista", "Artista"])
+  }
+
+  func testMapKitStepMappingKeepsEmptyApproachAndAnchorsEachInstructionToItsOwnJunction() throws {
+    let route = mappedRoute(
+      legs: [[(0, 0)], [(0, 0), (100, 0)], [(100, 0), (100, 8)], [(100, 8), (220, 8)]],
+      instructions: ["", "", "Turn right onto Calle Uno", "Turn left onto Calle Dos"]
+    )
+    let first = try XCTUnwrap(route.stops.first)
+    let second = try XCTUnwrap(route.stops.last)
+    XCTAssertEqual(route.stepStarts.map(\.index), [0, 1, 2, 3])
+    XCTAssertEqual(route.stops.count, 2)
+    let approach = makeRoute([(0, 0), (100, 0)]).path.length
+    let connection = makeRoute([(100, 0), (100, 8)]).path.length
+    XCTAssertEqual(first.offset, approach, accuracy: 0.01)
+    XCTAssertEqual(second.offset, approach + connection, accuracy: 0.01)
+    XCTAssertEqual(first.sourceStep, 2)
+    XCTAssertEqual(first.street, "Calle Uno")
+    XCTAssertEqual(first.maneuver, .right)
+    XCTAssertEqual(second.sourceStep, 3)
+    XCTAssertEqual(second.street, "Calle Dos")
+    XCTAssertEqual(second.maneuver, .left)
+
+    var tracker = RouteProgress(route: route)
+    _ = update(&tracker, x: 10, y: 0, at: 0)
+    guard case .progress(let along, 0, _) = update(&tracker, x: 70, y: 0, at: 3) else {
+      return XCTFail("The street on the far side of the first intersection is still upcoming")
+    }
+    XCTAssertEqual(tracker.activeStepIndex, 1)
+    XCTAssertEqual(first.offset - along, 30, accuracy: 0.2)
+  }
+
+  func testArrivalInstructionUsesDestinationAndUnknownInstructionKeepsItsBoundary() throws {
+    let route = mappedRoute(
+      legs: [[(0, 0), (100, 0)], [(100, 0), (100, 50)], [(100, 50), (240, 50)]],
+      instructions: ["", "At a complicated junction", "The destination is on your right"]
+    )
+    XCTAssertEqual(route.stops.map(\.maneuver), [nil, .arrival])
+    XCTAssertEqual(route.stops.map(\.sourceStep), [1, 2])
+    let approach = makeRoute([(0, 0), (100, 0)]).path.length
+    XCTAssertEqual(try XCTUnwrap(route.stops.first).offset, approach, accuracy: 0.01)
+    XCTAssertEqual(try XCTUnwrap(route.stops.last).offset, route.path.length, accuracy: 0.2)
+  }
+
+  func testOvershootRequiresTwoFixesBeyondEachCloselySpacedTurn() {
+    let route = mappedRoute(
+      legs: [[(0, 0), (100, 0)], [(100, 0), (100, 14)], [(100, 14), (250, 14)], [(250, 14), (250, 150)]],
+      instructions: ["", "Turn right onto Calle Uno", "Turn left onto Calle Dos", "Turn right onto Calle Tres"]
+    )
+    var tracker = RouteProgress(route: route)
+    _ = update(&tracker, x: 10, y: 0, at: 0)
+    _ = update(&tracker, x: 75, y: 0, at: 3)
+    guard case .uncertain = update(&tracker, x: 100, y: 12, at: 5),
+          case .uncertain = update(&tracker, x: 113, y: 14, at: 7) else {
+      return XCTFail("A single fix beyond the second turn cannot expose the third")
+    }
+    XCTAssertEqual(tracker.upcomingManeuverIndex, 1)
+    XCTAssertEqual(tracker.stepAdvancement, .crossed)
+    guard case .progress(_, 2, _) = update(&tracker, x: 123, y: 14, at: 8) else {
+      return XCTFail("The pair of fixes beyond the second turn permits advancing")
+    }
+  }
+
+  func testAccurateFixesCanConfirmAFirstTurnBeforeReachingTheNextEightMetersAway() {
+    let route = mappedRoute(
+      legs: [[(0, 0), (100, 0)], [(100, 0), (100, 8)], [(100, 8), (230, 8)]],
+      instructions: ["", "Turn right onto Calle Uno", "Turn left onto Calle Dos"]
+    )
+    var tracker = RouteProgress(route: route)
+    _ = update(&tracker, x: 10, y: 0, at: 0)
+    _ = update(&tracker, x: 60, y: 0, at: 3)
+    _ = update(&tracker, x: 97, y: 0, at: 5)
+    for (time, y) in [(6.0, 5.0), (7.0, 6.0)] {
+      let jitter = fix(100, y, at: time, accuracy: 3, speed: 0)
+      guard case .progress(_, 0, _) = tracker.update(jitter, now: jitter.timestamp, lastReroute: nil) else {
+        return XCTFail("Stationary jitter must leave the first turn active")
+      }
+    }
+    guard case .uncertain = update(&tracker, x: 100, y: 5, at: 8, accuracy: 3),
+          case .progress(let along, 1, _) = update(&tracker, x: 100, y: 6, at: 9, accuracy: 3) else {
+      return XCTFail("Two moving, accurate fixes must expose the upcoming second turn")
+    }
+    XCTAssertEqual(route.stops[1].offset - along, 2, accuracy: 0.1)
+  }
+
+  func testNearbyReturnLegCannotMoveGuidancePastTheNextIntersection() {
+    let route = mappedRoute(
+      legs: [[(0, 0), (100, 0)], [(100, 0), (100, 8)], [(100, 8), (55, 8)], [(55, 8), (55, 100)]],
+      instructions: ["", "Turn right onto Calle Uno", "Turn right onto Calle Dos", "Turn left onto Calle Tres"]
+    )
+    var tracker = RouteProgress(route: route)
+    _ = update(&tracker, x: 15, y: 0, at: 0, course: 90)
+    _ = update(&tracker, x: 50, y: 0, at: 2, course: 90)
+    _ = update(&tracker, x: 78, y: 0, at: 4, course: 90)
+    guard case .uncertain = update(&tracker, x: 92, y: 8, at: 6, accuracy: 12) else {
+      return XCTFail("Both projections are plausible and straddle the turn")
+    }
+    XCTAssertEqual(tracker.rejection, .ambiguous)
+    XCTAssertEqual(tracker.upcomingManeuverIndex, 0)
+  }
+
+  func testRerouteReplacesVoiceAndDisplayTogetherWhileDistractionHoldsShow() async throws {
+    let first = mappedRoute(legs: [[(0, 0), (100, 0)], [(100, 0), (100, 150)]],
+                            instructions: ["", "Turn right onto Calle Uno"])
+    let replacement = mappedRoute(legs: [[(54, -75), (100, -75)], [(100, -75), (100, -170)]],
+                                  instructions: ["", "Turn left onto Calle Nueva"])
+    let source = LocationFixture(.authorizedWhenInUse)
+    let directions = DirectionsFixture(routes: [first])
+    directions.recalculatedRoutes = [replacement]
+    let voice = VoiceFixture()
+    var seconds = 0.0
+    let provider = MapKitNavigationProvider(location: source, directions: directions, voice: voice,
+                                            now: { self.epoch.addingTimeInterval(seconds) })
+    let presenter = DrivingScreenPresenter(liveNavigation: provider, now: { seconds })
+    presenter.setLineLimit(30)
+    provider.voiceEnabled = true
+    provider.plan(to: destination())
+    source.onLocation?(fix(0, 0, at: 0))
+    await wait { provider.state.status == .preview }
+    provider.start()
+    defer { presenter.disconnect(); provider.stopNavigation() }
+    var frames: [DrivingFrame] = []
+    presenter.connect { frame, done in frames.append(frame); done(nil) }
+    var display = DrivingDisplay(fields: (1...4).map { .init(number: $0, width: 30) },
+                                 hmi: .init(level: "FULL", context: "MAIN"), showAllowed: true,
+                                 isRPC42: true, distraction: "DD_ON")
+    presenter.updateDisplay(display)
+    func send(_ x: Double, _ y: Double, at time: Double) {
+      seconds = time
+      source.onLocation?(fix(x, y, at: time))
+    }
+    send(20, 0, at: 1)
+    send(50, 0, at: 3)
+    XCTAssertEqual(voice.instructions.last?.text, "Gira a la derecha por Calle Uno")
+    send(50, -75, at: 5)
+    send(52, -75, at: 6)
+    send(54, -75, at: 7)
+    await wait { provider.state.status == .locating }
+    XCTAssertEqual(voice.resets, 2)
+    XCTAssertNil(provider.state.street)
+    send(70, -75, at: 8)
+    XCTAssertEqual(voice.instructions.last?.text, "Gira a la izquierda por Calle Nueva")
+    XCTAssertEqual(voice.instructions.last?.step, 0)
+    XCTAssertEqual(try XCTUnwrap(voice.instructions.last?.distance), 30, accuracy: 0.2)
+    XCTAssertTrue(frames.isEmpty)
+    display.distraction = "DD_OFF"
+    presenter.updateDisplay(display)
+    XCTAssertEqual(frames.first?.lines[0].text, "30 m | Izquierda")
+    XCTAssertEqual(frames.first?.lines[1].text, "Calle Nueva")
+    XCTAssertFalse(provider.trace.events.contains { $0.message.contains("Calle Nueva") })
   }
 
   func testSmallGPSRegressionDoesNotMoveTheDisplayedPositionBackwards() {
@@ -620,6 +776,15 @@ final class RouteProgressTests: XCTestCase {
     return .init(path: path, stops: stops, distance: path.length, travelTime: 50)
   }
 
+  private func mappedRoute(legs: [[(Double, Double)]], instructions: [String]) -> NavigationRoute {
+    let steps = zip(legs, instructions).map { leg, instruction in
+      let path = makeRoute(leg).path
+      return NavigationRoute.StepGeometry(points: path.points, distance: path.length, instruction: instruction)
+    }
+    let path = RoutePath(points: steps.flatMap(\.points))
+    return NavigationRoute(path: path, steps: steps, distance: path.length, travelTime: 50)
+  }
+
   func testPremiumVisualStatesWithIsolatedFixtures() async throws {
     let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
     let original = scene.windows.first(where: \.isKeyWindow)
@@ -788,13 +953,26 @@ private final class LocationFixture: NavigationLocationSource {
 @MainActor
 private final class DirectionsFixture: NavigationRouting {
   let result: [NavigationRoute]
+  var recalculatedRoutes: [NavigationRoute]?
   var requests: [Bool] = []
   var cancellations = 0
   init(routes: [NavigationRoute]) { result = routes }
   func routes(from origin: CLLocationCoordinate2D, to destination: NavigationDestination,
               alternatives: Bool) async throws -> [NavigationRoute] {
     requests.append(alternatives)
-    return result
+    return alternatives ? result : recalculatedRoutes ?? result
   }
   func cancel() { cancellations += 1 }
+}
+
+@MainActor
+private final class VoiceFixture: NavigationSpeaking {
+  var instructions: [(text: String, step: Int, distance: Double)] = []
+  var resets = 0
+  func follow(step: Int?) {}
+  func announce(_ text: String, step: Int, distance: Double, speed: Double) {
+    instructions.append((text, step, distance))
+  }
+  func stop() {}
+  func reset() { resets += 1 }
 }

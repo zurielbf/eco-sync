@@ -269,7 +269,7 @@ final class MapKitNavigationProvider: ObservableObject, NavigationProvider {
   private let location: any NavigationLocationSource
   private let directions: any NavigationRouting
   private let now: () -> Date
-  private var voice: NavigationVoice?
+  private var voice: (any NavigationSpeaking)?
   private var destination: NavigationDestination?
   private var tracker: RouteProgress?
   private var lastReroute: Date?
@@ -282,13 +282,16 @@ final class MapKitNavigationProvider: ObservableObject, NavigationProvider {
   private var task: Task<Void, Never>?
   private var watchdog: Task<Void, Never>?
   private var generation = UUID()
+  private var guidanceRevision = 0
   private let settings: RouteProgress.Settings
 
   init(location: (any NavigationLocationSource)? = nil, directions: (any NavigationRouting)? = nil,
-       settings: RouteProgress.Settings = .init(), now: @escaping () -> Date = Date.init) {
+       settings: RouteProgress.Settings = .init(), voice: (any NavigationSpeaking)? = nil,
+       now: @escaping () -> Date = Date.init) {
     self.location = location ?? CoreLocationNavigationSource()
     self.directions = directions ?? AppleDirections()
     self.settings = settings
+    self.voice = voice
     self.now = now
     self.location.onLocations = { [weak self] fixes, time in self?.receive(fixes, at: time) }
     self.location.onAuthorization = { [weak self] in self?.authorizationChanged() }
@@ -322,9 +325,8 @@ final class MapKitNavigationProvider: ObservableObject, NavigationProvider {
 
   func start() {
     guard isForeground, !isNavigating, let route = selectedRoute, state.status == .preview else { return }
-    tracker = RouteProgress(route: route, settings: settings)
+    beginGuidance(on: route)
     isNavigating = true
-    voice?.reset()
     gps.beginGuidance()
     gps.stepCount = route.stops.count
     publish(.locating)
@@ -511,10 +513,13 @@ final class MapKitNavigationProvider: ObservableObject, NavigationProvider {
                  at: now(), fix: fixID)
     self.tracker = tracker
     gps.deviation = tracker.deviation
-    gps.step = tracker.currentStep
+    gps.step = tracker.upcomingManeuverIndex
     if validation == nil { gps.recordValidPosition(fix) }
     gps.classify(tracker.rejection, at: time)
     if tracker.rejection == nil { gps.lastAcceptedFix = fix.timestamp }
+    if tracker.stepAdvancement != .unchanged || tracker.rejection == nil {
+      recordManeuver(tracker, at: time, fixID: fixID, update: update)
+    }
     switch update {
     case .ignored: break
     case .unavailable:
@@ -571,8 +576,11 @@ final class MapKitNavigationProvider: ObservableObject, NavigationProvider {
         deviationMeters: Int(deviation.rounded()), sequence: sequence
       )
       notifyStateChange()
-      if allowVoice, voiceEnabled, let index, let instruction, !instruction.text.isEmpty, let distance {
-        voice?.announce(instruction.text, step: index, distance: distance, speed: fix.speed)
+      if allowVoice, voiceEnabled {
+        voice?.follow(step: index)
+        if let index, let instruction, !instruction.text.isEmpty, let distance {
+          voice?.announce(instruction.text, step: index, distance: distance, speed: fix.speed)
+        }
       }
     }
   }
@@ -602,8 +610,7 @@ final class MapKitNavigationProvider: ObservableObject, NavigationProvider {
         self.selectedRoute = first
         self.alternatives = reroute ? [] : routes
         if reroute {
-          self.tracker = RouteProgress(route: first, settings: self.settings)
-          self.voice?.reset()
+          self.beginGuidance(on: first)
           self.gps.step = nil
           self.gps.stepCount = first.stops.count
           self.gps.deviation = nil
@@ -620,6 +627,30 @@ final class MapKitNavigationProvider: ObservableObject, NavigationProvider {
         self.routingFailed(reroute: reroute)
       }
     }
+  }
+
+  private func beginGuidance(on route: NavigationRoute) {
+    guidanceRevision += 1
+    tracker = RouteProgress(route: route, settings: settings)
+    voice?.reset()
+    trace.record("Navegación: secuencia de maniobras iniciada", at: now(),
+                 metrics: ["revisionRuta": Double(guidanceRevision), "maniobras": Double(route.stops.count)])
+  }
+
+  private func recordManeuver(_ tracker: RouteProgress, at time: Date, fixID: Int, update: RouteProgress.Update) {
+    let index = tracker.upcomingManeuverIndex
+    let maneuver = index.map { tracker.route.stops[$0] }
+    var metrics = ["revisionRuta": Double(guidanceRevision)]
+    metrics["pasoActivo"] = tracker.activeStepIndex.map(Double.init)
+    metrics["indiceManiobra"] = index.map(Double.init)
+    metrics["pasoManiobra"] = maneuver?.sourceStep.map(Double.init)
+    if case .progress(let along, _, _) = update, let maneuver {
+      metrics["maniobraM"] = max(0, maneuver.offset - along)
+    }
+    let identifier = index.map { "\(guidanceRevision)/\($0)" } ?? "ausente"
+    let hold = tracker.rejection == .confirmingTurn ? " · indicación en espera" : ""
+    trace.record("Navegación: maniobra=\(identifier) · avance=\(tracker.stepAdvancement.rawValue) · calleFuente=\(maneuver?.streetSource ?? "ausente")\(hold)",
+                 at: time, fix: fixID, metrics: metrics)
   }
 
   private func routingFailed(reroute: Bool) {
@@ -684,10 +715,19 @@ final class MapKitNavigationProvider: ObservableObject, NavigationProvider {
 }
 
 @MainActor
-private final class NavigationVoice: NSObject, CXCallObserverDelegate {
+protocol NavigationSpeaking: AnyObject {
+  func follow(step: Int?)
+  func announce(_ text: String, step: Int, distance: Double, speed: Double)
+  func stop()
+  func reset()
+}
+
+@MainActor
+private final class NavigationVoice: NSObject, CXCallObserverDelegate, NavigationSpeaking {
   private let synthesizer = AVSpeechSynthesizer()
   private let calls = CXCallObserver()
   private var announced: Set<Int> = []
+  private var followedStep: Int?
   private let voice = AVSpeechSynthesisVoice(language: "es-MX")
 
   override init() {
@@ -699,12 +739,18 @@ private final class NavigationVoice: NSObject, CXCallObserverDelegate {
 
   func announce(_ text: String, step: Int, distance: Double, speed: Double) {
     guard !calls.calls.contains(where: { !$0.hasEnded }), !synthesizer.isSpeaking,
-          let voice, distance >= 12, !announced.contains(step),
+          let voice, distance >= 1, !announced.contains(step),
           distance <= min(420, max(75, max(0, speed) * 13)) else { return }
     announced.insert(step)
     let utterance = AVSpeechUtterance(string: "En \(Int(distance.rounded())) metros, \(text)")
     utterance.voice = voice
     synthesizer.speak(utterance)
+  }
+
+  func follow(step: Int?) {
+    guard followedStep != step else { return }
+    stop()
+    followedStep = step
   }
 
   func stop() {
@@ -714,6 +760,7 @@ private final class NavigationVoice: NSObject, CXCallObserverDelegate {
   func reset() {
     stop()
     announced = []
+    followedStep = nil
   }
 
   nonisolated func callObserver(_ callObserver: CXCallObserver, callChanged call: CXCall) {

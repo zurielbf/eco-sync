@@ -188,6 +188,7 @@ struct DrivingDisplay: Equatable {
   let fields: [DrivingTextField]
   let hmi: DrivingHMIStatus
   let showAllowed: Bool
+  var showTextPermissions: [Bool] = []
   var isRPC42 = false
   var distraction: String?
   var lastExplicitContext: String?
@@ -217,6 +218,14 @@ struct DrivingDisplay: Equatable {
 
   var blockers: [String] {
     parkedContextBlockers + (showAllowed ? [] : ["Show no está autorizado por SDL"])
+  }
+
+  var passiveEligibility: String {
+    // SDL reports HMI-level RPC permissions separately. Neither those permissions nor the
+    // negotiated text fields authorize a passive Show during DD_ON on this head unit.
+    if distraction == "DD_ON" { return "retenido · falta autorización de Ford para DD_ON" }
+    if let blocker = blockers.first { return "retenido · \(blocker)" }
+    return distraction == "DD_OFF" ? "elegible · DD_OFF" : "contexto principal · distracción sin informar"
   }
 }
 
@@ -368,7 +377,8 @@ final class DrivingScreenPresenter: ObservableObject {
   }
 
   func updateDisplay(_ display: DrivingDisplay) {
-    if self.display?.blockers != display.blockers || self.display?.fields != display.fields {
+    if self.display?.blockers != display.blockers || self.display?.fields != display.fields ||
+        self.display?.showTextPermissions != display.showTextPermissions {
       displayRevision += 1
       lastAccepted = nil
       rejectedFrame = nil

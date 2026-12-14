@@ -676,8 +676,10 @@ final class DrivingScreenTests: XCTestCase {
       XCTAssertEqual(display.blockers.count, 3, context)
     }
     let display = DrivingDisplay(fields: activeDisplay.fields,
-      hmi: .init(level: "FULL", context: "MAIN"), showAllowed: true, distraction: "DD_ON")
+      hmi: .init(level: "FULL", context: "MAIN"), showAllowed: true,
+      showTextPermissions: [true, true, true, true], isRPC42: true, distraction: "DD_ON")
     XCTAssertEqual(display.blockers, ["Restricción de distracción SDL: DD_ON"])
+    XCTAssertTrue(display.passiveEligibility.contains("falta autorización de Ford"))
   }
 
   func testDisconnectRestoresLatestFrameAndIgnoresOldReply() {
