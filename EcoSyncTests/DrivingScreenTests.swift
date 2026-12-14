@@ -677,9 +677,39 @@ final class DrivingScreenTests: XCTestCase {
     }
     let display = DrivingDisplay(fields: activeDisplay.fields,
       hmi: .init(level: "FULL", context: "MAIN"), showAllowed: true,
-      showTextPermissions: [true, true, true, true], isRPC42: true, distraction: "DD_ON")
+      showTextPermissions: [.allowed, .allowed, .allowed, .allowed], isRPC42: true, distraction: "DD_ON")
     XCTAssertEqual(display.blockers, ["Restricción de distracción SDL: DD_ON"])
     XCTAssertTrue(display.passiveEligibility.contains("falta autorización de Ford"))
+  }
+
+  func testSDKPermissionNotificationDistinguishesDenialAndOmission() throws {
+    let notification = SDLOnPermissionsChange()
+    notification.parameters["permissionItem"] = [
+      ["rpcName": "Show", "hmiPermissions": ["allowed": ["FULL"]],
+       "parameterPermissions": ["allowed": ["mainField1"], "userDisallowed": ["mainField2"]]],
+      ["rpcName": "ShowConstantTBT", "hmiPermissions": ["allowed": [], "userDisallowed": ["FULL"]]],
+      ["rpcName": "UpdateTurnList", "hmiPermissions": ["allowed": ["LIMITED"]]]
+    ]
+    let result = SDLReportedPermissions.updates(from: notification)
+    let show = try XCTUnwrap(result["Show"])
+    XCTAssertEqual(show.hmi.evidence(for: "FULL"), .allowed)
+    XCTAssertEqual(show.parameters.evidence(for: "mainField1"), .allowed)
+    XCTAssertEqual(show.parameters.evidence(for: "mainField2"), .denied)
+    XCTAssertEqual(show.parameters.evidence(for: "mainField3"), .notListed)
+    XCTAssertEqual(result["ShowConstantTBT"]?.hmi.evidence(for: "FULL"), .denied)
+    XCTAssertEqual(result["ShowConstantTBT"]?.parameters.evidence(for: "navigationText1"), .unknown)
+    XCTAssertEqual(result["UpdateTurnList"]?.hmi.evidence(for: "FULL"), .notListed)
+    XCTAssertNil(result["SendLocation"])
+  }
+
+  func testExplicitlyDeniedFieldsAreOmittedWithoutShiftingOtherFields() {
+    let presenter = DrivingScreenPresenter(media: SimulatedNowPlayingProvider())
+    var frame: DrivingFrame?
+    presenter.connect { value, done in frame = value; done(nil) }
+    defer { presenter.disconnect() }
+    presenter.updateDisplay(.init(fields: activeDisplay.fields, hmi: activeDisplay.hmi, showAllowed: true,
+                                  showTextPermissions: [.allowed, .denied, .unknown, .notListed]))
+    XCTAssertEqual(frame?.lines.map(\.id), [1, 3, 4])
   }
 
   func testDisconnectRestoresLatestFrameAndIgnoresOldReply() {

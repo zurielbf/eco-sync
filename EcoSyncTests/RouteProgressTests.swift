@@ -327,7 +327,6 @@ final class RouteProgressTests: XCTestCase {
                                             now: { self.epoch.addingTimeInterval(seconds) })
     let presenter = DrivingScreenPresenter(liveNavigation: provider, now: { seconds })
     presenter.setLineLimit(30)
-    provider.voiceEnabled = true
     provider.plan(to: destination())
     source.onLocation?(fix(0, 0, at: 0))
     await wait { provider.state.status == .preview }
@@ -337,8 +336,13 @@ final class RouteProgressTests: XCTestCase {
     presenter.connect { frame, done in frames.append(frame); done(nil) }
     var display = DrivingDisplay(fields: (1...4).map { .init(number: $0, width: 30) },
                                  hmi: .init(level: "FULL", context: "MAIN"), showAllowed: true,
-                                 isRPC42: true, distraction: "DD_ON")
+                                 physicalFord: true, isRPC42: true, distraction: "DD_ON")
     presenter.updateDisplay(display)
+    XCTAssertFalse(provider.voiceEnabled)
+    XCTAssertTrue(provider.canUseVoice)
+    provider.fordVoiceFallback = false
+    XCTAssertFalse(provider.canUseVoice)
+    provider.fordVoiceFallback = true
     func send(_ x: Double, _ y: Double, at time: Double) {
       seconds = time
       source.onLocation?(fix(x, y, at: time))
@@ -359,6 +363,7 @@ final class RouteProgressTests: XCTestCase {
     XCTAssertTrue(frames.isEmpty)
     display.distraction = "DD_OFF"
     presenter.updateDisplay(display)
+    XCTAssertFalse(provider.canUseVoice)
     XCTAssertEqual(frames.first?.lines[0].text, "30 m | Izquierda")
     XCTAssertEqual(frames.first?.lines[1].text, "Calle Nueva")
     XCTAssertFalse(provider.trace.events.contains { $0.message.contains("Calle Nueva") })

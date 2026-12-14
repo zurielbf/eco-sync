@@ -253,15 +253,10 @@ final class MapKitNavigationProvider: ObservableObject, NavigationProvider {
   let trace = NavigationTrace()
   var maximumGPSAge: TimeInterval { settings.freshness }
   var maximumGPSAccuracy: Double { settings.maximumAccuracy }
-  @Published var voiceEnabled = false {
-    didSet {
-      if voiceEnabled {
-        if voice == nil { voice = NavigationVoice() }
-      } else {
-        voice?.stop()
-      }
-    }
-  }
+  @Published var voiceEnabled = false { didSet { updateVoiceAvailability() } }
+  @Published var fordVoiceFallback = true { didSet { updateVoiceAvailability() } }
+  @Published private(set) var fordVisualHold = false
+  var canUseVoice: Bool { voiceEnabled || (fordVisualHold && fordVoiceFallback) }
   @Published var backgroundEnabled = true
   var changed: (() -> Void)?
   var arrivalEstimate: Date? { state.eta }
@@ -301,6 +296,22 @@ final class MapKitNavigationProvider: ObservableObject, NavigationProvider {
   }
 
   func requestLocationAccess() { location.requestPermission() }
+
+  func setFordVisualHold(_ held: Bool) {
+    guard fordVisualHold != held else { return }
+    fordVisualHold = held
+    updateVoiceAvailability()
+    trace.record(held ? "Navegación: SYNC puede conservar la última indicación · voz=\(canUseVoice ? "activa" : "desactivada")"
+                 : "Navegación: terminó la restricción de pantalla de Ford", at: now())
+  }
+
+  private func updateVoiceAvailability() {
+    if canUseVoice {
+      if voice == nil { voice = NavigationVoice() }
+    } else {
+      voice?.stop()
+    }
+  }
 
   func startNavigation(to destination: NavigationDestination) { plan(to: destination) }
   func stopNavigation() { reset() }
@@ -576,7 +587,7 @@ final class MapKitNavigationProvider: ObservableObject, NavigationProvider {
         deviationMeters: Int(deviation.rounded()), sequence: sequence
       )
       notifyStateChange()
-      if allowVoice, voiceEnabled {
+      if allowVoice, canUseVoice {
         voice?.follow(step: index)
         if let index, let instruction, !instruction.text.isEmpty, let distance {
           voice?.announce(instruction.text, step: index, distance: distance, speed: fix.speed)

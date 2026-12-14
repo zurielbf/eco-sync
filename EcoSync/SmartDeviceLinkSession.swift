@@ -164,6 +164,40 @@ struct SDLResponseSnapshot {
   }
 }
 
+struct SDLReportedPermissions: Equatable, Sendable {
+  struct Lists: Equatable, Sendable {
+    let allowed: [String]?
+    let userDisallowed: [String]
+
+    init(_ values: [String: Any]?) {
+      allowed = values?["allowed"] as? [String]
+      userDisallowed = values?["userDisallowed"] as? [String] ?? []
+    }
+
+    func evidence(for name: String) -> SDLPermissionEvidence {
+      if userDisallowed.contains(name) { return .denied }
+      guard let allowed else { return .unknown }
+      return allowed.contains(name) ? .allowed : .notListed
+    }
+  }
+
+  let hmi: Lists
+  let parameters: Lists
+
+  static func updates(from notification: SDLOnPermissionsChange) -> [String: Self] {
+    let payload = EcoSyncSDLSerializedParameters(notification)
+    let items = payload["permissionItem"] as? [[String: Any]] ?? []
+    var result: [String: Self] = [:]
+    for item in items {
+      guard let name = item["rpcName"] as? String,
+            ["Show", "ShowConstantTBT", "UpdateTurnList"].contains(name) else { continue }
+      result[name] = Self(hmi: Lists(item["hmiPermissions"] as? [String: Any]),
+                          parameters: Lists(item["parameterPermissions"] as? [String: Any]))
+    }
+    return result
+  }
+}
+
 @MainActor
 final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
   private var manager: SDLManager?
@@ -185,6 +219,8 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
   private var modernDisplay: SDLDisplaySnapshot?
   private var modernDisplaySupported = false
   private var nativeNavigation: Bool?
+  private var navigationStreaming: Bool?
+  private var reportedPermissions: [String: SDLReportedPermissions] = [:]
   private var rpc42 = false
   private var registrationResponseReported = false
   private var startupFailure: Task<Void, Never>?
@@ -328,10 +364,13 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
         let response = registration.map { SDLResponseSnapshot($0) }
         let supportsDisplay = hmi?.displays?.boolValue == true
         let supportsNavigation = hmi?.navigation?.boolValue
+        let supportsNavigationStreaming = hmi?.videoStreaming?.boolValue
+        let changes = (payload as? SDLOnPermissionsChange).map(SDLReportedPermissions.updates) ?? [:]
         let isRPC42 = version?.majorVersion.intValue == 4 && version?.minorVersion.intValue == 2
         DispatchQueue.main.async {
           self?.receive(notification, registration: response, legacy: legacy, modern: modern,
-                        supportsDisplay: supportsDisplay, supportsNavigation: supportsNavigation, isRPC42: isRPC42)
+                        supportsDisplay: supportsDisplay, supportsNavigation: supportsNavigation,
+                        supportsNavigationStreaming: supportsNavigationStreaming, permissionChanges: changes, isRPC42: isRPC42)
         }
       }
     }
@@ -339,7 +378,8 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
 
   private func receive(_ notification: Notification, registration: SDLResponseSnapshot?,
                        legacy: SDLDisplaySnapshot?, modern: SDLDisplaySnapshot?,
-                       supportsDisplay: Bool, supportsNavigation: Bool?, isRPC42: Bool) {
+                       supportsDisplay: Bool, supportsNavigation: Bool?, supportsNavigationStreaming: Bool?,
+                       permissionChanges: [String: SDLReportedPermissions], isRPC42: Bool) {
     guard onEvent != nil, let source = notification.object as AnyObject? else { return }
     // The SDK posts its public notifications through one dispatcher for this manager.
     if let dispatcher, dispatcher !== source { return }
@@ -355,6 +395,8 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
       modernDisplay = nil
       modernDisplaySupported = false
       nativeNavigation = nil
+      navigationStreaming = nil
+      reportedPermissions.removeAll()
       rpc42 = false
       registrationResponseReported = false
       requestedModernDisplay = false
@@ -392,6 +434,7 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
       rpc42 = isRPC42
       modernDisplaySupported = supportsDisplay && !isRPC42
       nativeNavigation = supportsNavigation
+      navigationStreaming = supportsNavigationStreaming
       startupFailure?.cancel()
       startupFailure = nil
       registrationResponseReported = true
@@ -427,6 +470,7 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
       }
       if isReady { refreshCapabilities() }
     case .SDLDidChangePermissions:
+      reportedPermissions.merge(permissionChanges) { _, latest in latest }
       if isReady { refreshCapabilities() }
     case .SDLDidReceiveButtonPress:
       if isReady, let press = notification.userInfo?[SDLNotificationUserInfoObject] as? SDLOnButtonPress {
@@ -508,7 +552,7 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
   private func refreshCapabilities() {
     guard isReady, let manager else { return }
     let policy = drivingDisplay(manager: manager)
-    let textPermissions = policy.showTextPermissions.map { $0 ? "sí" : "no o sin datos" }.joined(separator: "/")
+    let textPermissions = policy.showTextPermissions.map(\.rawValue).joined(separator: "/")
     let detail = "Política de pantalla · DD=\(policy.distraction ?? "ausente") · HMI=\(policy.hmi.level ?? "ausente") · contexto=\(policy.hmi.context ?? "ausente") · audio=\(policy.hmi.audio ?? "ausente") · permiso Show=\(policy.showAllowed) · campos 1–4=\(textPermissions) · pasivo=\(policy.passiveEligibility)"
     if detail != lastDisplayPolicy {
       lastDisplayPolicy = detail
@@ -550,11 +594,16 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
     let snapshot = fields.filter { field in
       ["Versión RPC", "Plantillas", "Campos de texto (ancho × filas)", "Límites de texto usados",
        "Tipos de imagen", "Campos de imagen", "Gráficos dinámicos", "Pulsaciones anunciadas",
-       "Navegación nativa", "RPC de navegación permitidos ahora", "Formatos de reloj multimedia",
+       "Navegación integrada", "Video de navegación", "Permiso ShowConstantTBT", "Permiso UpdateTurnList",
+       "Canal visual en marcha", "Formatos de reloj multimedia",
        "Permiso de reloj multimedia"].contains(field.id)
     }
     if snapshot != reportedDisplaySummary {
       reportedDisplaySummary = snapshot
+      for item in snapshot where ["Navegación integrada", "Video de navegación", "Permiso ShowConstantTBT",
+                                 "Permiso UpdateTurnList", "Canal visual en marcha"].contains(item.id) {
+        onEvent?(.diagnostic("\(item.id) · \(item.value)"))
+      }
       onEvent?(.diagnostic("Capacidades de pantalla actualizadas · campos de texto=\(drivingFields.count) · plantillas=\(templates.count)."))
       var details = ["camposTexto": Double(drivingFields.count), "plantillas": Double(templates.count)]
       for field in drivingFields { details["anchoCampo\(field.number)"] = Double(field.width) }
@@ -634,8 +683,13 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
     let imageTypes = display?.imageTypes ?? []
     let imageFields = display?.imageNames ?? []
     let limits = drivingFields.map { "mainField\($0.number): \($0.width)" }
-    let navRPCs: [SDLRPCFunctionName] = [.sendLocation, .getWayPoints, .showConstantTBT]
-    let permitted = navRPCs.filter(permissions.isRPCNameAllowed).map { $0.rawValue.rawValue }
+    func authorization(_ name: SDLRPCFunctionName) -> String {
+      let evidence = drivingHMI.level.flatMap { reportedPermissions[name.rawValue.rawValue]?.hmi.evidence(for: $0) } ?? .unknown
+      return "\(evidence.rawValue) · SDK=\(permissions.isRPCNameAllowed(name) ? "sí" : "no")"
+    }
+    func capability(_ supported: Bool?) -> String {
+      supported.map { $0 ? "Disponible" : "No disponible" } ?? "Sin anuncio"
+    }
     let buttons = display?.buttons ?? []
     return [
       .init(id: "Campos de texto (ancho × filas)", value: announced(fieldNames)),
@@ -644,8 +698,11 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
       .init(id: "Campos de imagen", value: announced(imageFields)),
       .init(id: "Gráficos dinámicos", value: imageTypes.contains("DYNAMIC") ? "Anunciados" : "Sin anuncio"),
       .init(id: "Pulsaciones anunciadas", value: announced(buttons)),
-      .init(id: "Navegación nativa", value: nativeNavigation.map { $0 ? "Anunciada" : "No disponible" } ?? "Sin anuncio"),
-      .init(id: "RPC de navegación permitidos ahora", value: announced(permitted)),
+      .init(id: "Navegación integrada", value: capability(nativeNavigation)),
+      .init(id: "Video de navegación", value: capability(navigationStreaming)),
+      .init(id: "Permiso ShowConstantTBT", value: authorization(.showConstantTBT)),
+      .init(id: "Permiso UpdateTurnList", value: authorization(.updateTurnList)),
+      .init(id: "Canal visual en marcha", value: "Autorización de Ford sin verificar para el perfil registrado"),
       .init(id: "Permiso actual de SubscribeButton", value: permissions.isRPCNameAllowed(.subscribeButton) ? "Sí" : "Sin permiso informado"),
       .init(id: "Contexto HMI (OnHMIStatus)", value: drivingHMI.context ?? "Ausente"),
       .init(id: "Estado de audio SDL", value: drivingHMI.audio ?? "Ausente"),
@@ -689,11 +746,13 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
     if manager.hmiLevel != .full {
       hmi.level = manager.hmiLevel?.rawValue.rawValue
     }
+    let explicitlyDenied = hmi.level.map { reportedPermissions["Show"]?.hmi.evidence(for: $0) == .denied } ?? false
     return DrivingDisplay(
-      fields: fields, hmi: hmi, showAllowed: manager.permissionManager.isRPCNameAllowed(.show),
+      fields: fields, hmi: hmi, showAllowed: manager.permissionManager.isRPCNameAllowed(.show) && !explicitlyDenied,
       showTextPermissions: (1...4).map {
-        manager.permissionManager.isPermissionParameterAllowed(.show, parameter: "mainField\($0)")
+        reportedPermissions["Show"]?.parameters.evidence(for: "mainField\($0)") ?? .unknown
       },
+      physicalFord: connectionMode == .vehicle,
       isRPC42: rpc42,
       distraction: distraction, lastExplicitContext: lastExplicitContext
     )
@@ -753,7 +812,8 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
     }
     let rpc = SDLShow()
     rpc.graphic = image
-    for line in frame.lines {
+    let lines = frame.lines.filter { (1...4).contains($0.id) && display.permitsTextField($0.id) }
+    for line in lines {
       switch line.id {
       case 1: rpc.mainField1 = line.text
       case 2: rpc.mainField2 = line.text
@@ -762,16 +822,21 @@ final class SmartDeviceLinkSession: NSObject, SDLSession, SDLManagerDelegate {
       default: break
       }
     }
+    guard image != nil || !lines.isEmpty else {
+      completion(.init(message: "Show retenido: los campos solicitados fueron denegados.", dispatched: false))
+      return
+    }
     if !didDispatchDrivingFrame {
       didDispatchDrivingFrame = true
       let context = display.hmi.context ?? "ausente (compatibilidad RPC 4.2)"
-      onEvent?(.diagnostic("Primer Show enviado al SDK: HMI=FULL, contexto=\(context), campos=\(frame.lines.count)."))
+      onEvent?(.diagnostic("Primer Show enviado al SDK: HMI=FULL, contexto=\(context), campos=\(lines.count)."))
     }
     let generation = transportGeneration
     let template = graphics?.activeLayoutDescription ?? "Registro · texto"
-    let payload = frame.diagnosticPayload(navigation: driving?.navigation, media: driving?.media)
+    let sentFrame = DrivingFrame(layout: frame.layout, lines: lines, artwork: frame.artwork)
+    let payload = sentFrame.diagnosticPayload(navigation: driving?.navigation, media: driving?.media)
     PersistentLog.shared.record(.display, "Show · \(template) · propietario=conducción · Music=\(driving?.musicAccess.rawValue ?? "Sin proveedor") · \(payload)")
-    driving?.recordSDKShowDispatch(frame)
+    driving?.recordSDKShowDispatch(sentFrame)
     manager.sendLogged(request: rpc, name: "Show") { [weak self] _, response, error in
       let result = SDLResponseSnapshot(response, error: error)
       DispatchQueue.main.async {

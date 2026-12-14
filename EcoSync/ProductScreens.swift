@@ -410,15 +410,20 @@ private struct NavigationPreferences: View {
 private struct VoicePreferences: View {
   @ObservedObject var provider: MapKitNavigationProvider
   @AppStorage("voiceGuidance") private var voice = false
+  @AppStorage("fordVoiceFallback") private var fallback = true
 
   var body: some View {
     Form {
       Toggle("Indicaciones habladas", isOn: $voice)
+      Toggle("Usar voz cuando SYNC restringe la pantalla", isOn: $fallback)
+      Text("SYNC puede conservar el último giro mostrado mientras la pantalla está restringida.")
+        .font(.footnote).foregroundStyle(.secondary)
       LabeledContent("Idioma", value: "Español (México)")
     }
     .navigationTitle("Guía de voz")
     .navigationBarTitleDisplayMode(.inline)
     .onChange(of: voice) { _, value in provider.voiceEnabled = value }
+    .onChange(of: fallback) { _, value in provider.fordVoiceFallback = value }
   }
 }
 

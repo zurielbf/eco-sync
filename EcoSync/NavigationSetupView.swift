@@ -277,6 +277,12 @@ struct NavigationSetupView: View {
       if provider.isNavigating {
         VStack(alignment: .leading, spacing: 10) {
           ManeuverHeadline(state: provider.state)
+          if provider.fordVisualHold {
+            Label(provider.canUseVoice ? "SYNC puede mostrar el giro anterior. Sigue la voz." :
+                    "SYNC puede mostrar el giro anterior. Guía de voz desactivada.",
+                  systemImage: "exclamationmark.circle")
+              .font(.footnote).foregroundStyle(.secondary)
+          }
           ViewThatFits(in: .horizontal) {
             HStack {
               readout

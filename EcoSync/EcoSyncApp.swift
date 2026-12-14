@@ -9,6 +9,7 @@ struct EcoSyncApp: App {
   @AppStorage("appearance") private var appearance = EcoAppearance.system
   @AppStorage("backgroundGuidance") private var background = true
   @AppStorage("voiceGuidance") private var voice = false
+  @AppStorage("fordVoiceFallback") private var fordVoiceFallback = true
   @AppStorage("syncLineLimit") private var lineLimit = 18
   private let log = PersistentLog.shared
 
@@ -33,6 +34,7 @@ struct EcoSyncApp: App {
       log.record(.lifecycle, "EcoSync está activo.")
       connection.driving.liveNavigation.backgroundEnabled = background
       connection.driving.liveNavigation.voiceEnabled = voice
+      connection.driving.liveNavigation.fordVoiceFallback = fordVoiceFallback
       connection.driving.setLineLimit(lineLimit)
       connection.driving.setForeground(true)
       discovery.activate(onEvent: connection.recordAccessoryEvent)

@@ -184,11 +184,19 @@ struct DrivingHMIStatus: Equatable {
   var audio: String?
 }
 
+enum SDLPermissionEvidence: String, Equatable {
+  case allowed = "Permitido"
+  case denied = "Denegado"
+  case notListed = "Fuera de la lista"
+  case unknown = "Sin datos"
+}
+
 struct DrivingDisplay: Equatable {
   let fields: [DrivingTextField]
   let hmi: DrivingHMIStatus
   let showAllowed: Bool
-  var showTextPermissions: [Bool] = []
+  var showTextPermissions: [SDLPermissionEvidence] = []
+  var physicalFord = false
   var isRPC42 = false
   var distraction: String?
   var lastExplicitContext: String?
@@ -226,6 +234,11 @@ struct DrivingDisplay: Equatable {
     if distraction == "DD_ON" { return "retenido · falta autorización de Ford para DD_ON" }
     if let blocker = blockers.first { return "retenido · \(blocker)" }
     return distraction == "DD_OFF" ? "elegible · DD_OFF" : "contexto principal · distracción sin informar"
+  }
+
+  func permitsTextField(_ field: Int) -> Bool {
+    let index = field - 1
+    return !showTextPermissions.indices.contains(index) || showTextPermissions[index] != .denied
   }
 }
 
@@ -389,6 +402,7 @@ final class DrivingScreenPresenter: ObservableObject {
       renderTask = nil
     }
     self.display = display
+    liveNavigation.setFordVisualHold(display.physicalFord && display.distraction == "DD_ON")
     refresh()
   }
 
@@ -489,6 +503,7 @@ final class DrivingScreenPresenter: ObservableObject {
     dispatchedFrame = nil
     lastBlockers = nil
     display = nil
+    liveNavigation.setFordVisualHold(false)
     lastAccepted = nil
     rejectedFrame = nil
     // A fresh registration must not shorten the cooldown of a parked probe.
@@ -620,7 +635,12 @@ final class DrivingScreenPresenter: ObservableObject {
     }
     let next = DrivingFrame.renderVisual(mode: visualMode, navigation: navigation, media: media,
                                          fields: fields, uptime: now(), verifiedGlyphs: verifiedGlyphs,
-                                         verifiedMusicGlyphs: verifiedMusicGlyphs)
+                                         verifiedMusicGlyphs: verifiedMusicGlyphs).flatMap { frame -> DrivingFrame? in
+      guard let display else { return frame }
+      let eligible = frame.lines.filter { display.permitsTextField($0.id) }
+      guard !eligible.isEmpty || frame.artwork != nil else { return nil }
+      return DrivingFrame(layout: frame.layout, lines: eligible, artwork: frame.artwork)
+    }
     if next != preview || navigation.sequence != previousSequence {
       liveNavigation.trace.record(next == preview ? "Presentador: texto idéntico" : "Presentador: texto actualizado",
                                   state: navigation.sequence)
